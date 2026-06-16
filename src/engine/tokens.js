@@ -35,7 +35,8 @@ export function setMode(m) {
   try { localStorage.setItem(LS_MODE, m === 'mine' ? 'mine' : 'public'); } catch { /* ignore */ }
 }
 
-export function envToken(p) { return ENV[p] || ''; }
+// 공백/줄바꿈 제거 (GitHub Secret 붙여넣기 시 끝에 \n 이 들어가면 401 나는 문제 방지)
+export function envToken(p) { return (ENV[p] || '').trim(); }
 export function hasPublic(p) { return !!envToken(p); }
 export function getMyToken(p) {
   try { return (localStorage.getItem(LS_TOK(p)) || '').trim(); } catch { return ''; }
@@ -47,9 +48,9 @@ export function setMyToken(p, t) {
   } catch { /* ignore */ }
 }
 
-// 실제 사용할 토큰 (모드에 따라 우선순위)
+// 실제 사용할 토큰 (모드에 따라 우선순위) — 항상 trim 된 값 반환
 export function getToken(p) {
-  if (getMode() === 'mine') return getMyToken(p) || envToken(p);
-  return envToken(p) || getMyToken(p);
+  const raw = getMode() === 'mine' ? (getMyToken(p) || envToken(p)) : (envToken(p) || getMyToken(p));
+  return (raw || '').trim();
 }
 export function hasToken(p) { return !!getToken(p); }
