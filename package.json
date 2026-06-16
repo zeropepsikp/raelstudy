@@ -1,0 +1,20 @@
+{
+  "name": "daily-english-shorts-factory",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "6~7세용 영어 학습 쇼츠/릴스 영상을 매일 1개씩 자동으로 만들어주는 웹앱 (무료 / API 키 불필요)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.7"
+  }
+}
