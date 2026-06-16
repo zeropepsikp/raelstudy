@@ -6,7 +6,14 @@
 //  외부 LLM 없이 템플릿+랜덤으로 구성하여 100% 무료/오프라인.
 // ============================================================================
 
+import { emphasizeVisual } from './visualize.js';
+
 const rand = (arr, r) => arr[Math.floor(r() * arr.length)];
+// "baby deer" → "a baby deer"(중복 방지), "panda cub" → "a panda cub", "fox" → "a baby fox"
+const babyDesc = (a) => {
+  const base = /\bbaby\b|cub$/.test(a.en) ? a.en : `baby ${a.en}`;
+  return `a ${base} ${a.feat}`;
+};
 
 // 시드 기반 난수(같은 시드 = 같은 이야기)
 function mulberry32(a) {
@@ -117,8 +124,8 @@ function pickContext(sentence, r) {
   const object = rand(OBJECTS, r);
   const action = rand(ACTIONS, r);
   const why = rand(WHYS, r);
-  const charDesc = `a baby ${animal.en} ${animal.feat}, wearing ${acc.en}`;
-  const friendDesc = `a baby ${friend.en} ${friend.feat}, wearing ${friendAcc.en}`;
+  const charDesc = `${babyDesc(animal)}, wearing ${acc.en}`;
+  const friendDesc = `${babyDesc(friend)}, wearing ${friendAcc.en}`;
   const key = keyContext(sentence, animal, r);
   return { animal, friend, place, time, object, action, why, charDesc, friendDesc, key };
 }
@@ -173,11 +180,11 @@ export function buildVideoStory(sentence, seed = Date.now()) {
   pages.push(keyPage, actionPage, ending);
 
   for (const p of pages) p.dur = 5; // 클립당 5초
-  return {
+  return emphasizeVisual({
     seed, sentence, pages, duration: pages.length * 5, mode: 'video',
     style: { charDesc: c.charDesc, friendDesc: c.friendDesc, tail: STYLE_TAIL },
     facts: facts(c),
-  };
+  });
 }
 
 export function buildStory(sentence, seed = Date.now()) {
@@ -194,8 +201,8 @@ export function buildStory(sentence, seed = Date.now()) {
   const action = rand(ACTIONS, r);
   const why = rand(WHYS, r);
 
-  const charDesc = `a baby ${animal.en} ${animal.feat}, wearing ${acc.en}`;
-  const friendDesc = `a baby ${friend.en} ${friend.feat}, wearing ${friendAcc.en}`;
+  const charDesc = `${babyDesc(animal)}, wearing ${acc.en}`;
+  const friendDesc = `${babyDesc(friend)}, wearing ${friendAcc.en}`;
   const key = keyContext(sentence, animal, r);
 
   const aCap = `The little ${animal.en}`;
@@ -279,7 +286,7 @@ export function buildStory(sentence, seed = Date.now()) {
   for (const p of pages) p.dur *= scale;
   total = pages.reduce((a, p) => a + p.dur, 0);
 
-  return {
+  return emphasizeVisual({
     seed,
     sentence,
     pages,
@@ -294,5 +301,5 @@ export function buildStory(sentence, seed = Date.now()) {
       how: action.ko.replace(/었어요$|았어요$/, '기'),
       why: why.ko.replace(/니까요$/, '서'),
     },
-  };
+  });
 }
