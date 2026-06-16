@@ -35,13 +35,14 @@ const ANIMALS = [
   { en: 'mouse', ko: '생쥐', emoji: '🐭', feat: 'with round pink ears and a tiny tail' },
 ];
 
+// 액세서리는 "어디에 착용하는지"까지 명시해 AI가 입에 무는 등 엉뚱한 배치를 하지 않게 함
 const ACCESSORIES = [
-  { en: 'a tiny red scarf', ko: '빨간 목도리' },
-  { en: 'a little yellow hat', ko: '노란 모자' },
-  { en: 'a soft blue bow', ko: '파란 리본' },
-  { en: 'tiny round glasses', ko: '동그란 안경' },
-  { en: 'a green backpack', ko: '초록 가방' },
-  { en: 'a pink flower crown', ko: '꽃 화관' },
+  { en: 'a tiny red scarf neatly tied around its neck', ko: '빨간 목도리' },
+  { en: 'a little yellow hat worn on top of its head', ko: '노란 모자' },
+  { en: 'a soft blue ribbon bow on top of its head', ko: '파란 리본' },
+  { en: 'tiny round glasses resting on its face', ko: '동그란 안경' },
+  { en: 'a small green backpack worn on its back', ko: '초록 가방' },
+  { en: 'a pink flower crown on its head', ko: '꽃 화관' },
 ];
 
 const PLACES = [
@@ -86,7 +87,9 @@ const WHYS = [
 ];
 
 const STYLE_TAIL =
-  'same characters throughout, consistent character design, adorable, wholesome, for toddlers, centered, no text, no words, no letters';
+  'same characters throughout, consistent character design, adorable, wholesome, for toddlers, ' +
+  'correct natural anatomy, properly placed body parts, accessories worn correctly in the right place, ' +
+  'centered, no text, no words, no letters';
 
 function keyContext(sentence, animal, r) {
   const a = `the little ${animal.en}`;

@@ -44,6 +44,25 @@ function drawWrap(ctx, text, cx, topY, maxW, lineH) {
   return lines.length * lineH;
 }
 
+// 반투명 글씨 + 살짝 보이는 테두리(외곽선) — 자막을 투명하게 띄우는 핵심
+function outlinedText(ctx, text, x, y, { size, weight = 800, fill, stroke, strokeW }) {
+  ctx.font = FONT(size, weight);
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+  ctx.lineWidth = strokeW ?? size * 0.06;
+  ctx.strokeStyle = stroke;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
+function drawWrapOutlined(ctx, text, cx, topY, maxW, lineH, opts) {
+  ctx.font = FONT(opts.size, opts.weight || 800);
+  const lines = wrapLines(ctx, text, maxW);
+  lines.forEach((l, i) => outlinedText(ctx, l, cx, topY + i * lineH, opts));
+  return lines.length * lineH;
+}
+
 // 페이지 인덱스/진행도 계산
 export function pageAt(story, tSec) {
   let acc = 0;
@@ -103,20 +122,13 @@ function drawImageLayer(ctx, W, H, images, page) {
   else if (index === 0) drawPlaceholder(ctx, W, H);
 }
 
-function drawTopRibbon(ctx, W, H, story) {
-  const text = '📖 English Story Time';
-  ctx.font = FONT(36, 800);
+function drawTopRibbon(ctx, W, H) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const w = ctx.measureText(text).width + 56;
-  const x = (W - w) / 2;
-  const y = H * 0.045;
-  const h = 70;
-  roundRect(ctx, x, y, w, h, h / 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.fill();
-  ctx.fillStyle = PALETTE.accent;
-  ctx.fillText(text, W / 2, y + h / 2 + 1);
+  outlinedText(ctx, '📖 English Story Time', W / 2, H * 0.062, {
+    size: 38, weight: 800,
+    fill: 'rgba(255,255,255,0.5)', stroke: 'rgba(40,28,55,0.5)', strokeW: 3,
+  });
 }
 
 function drawDots(ctx, W, H, total, index) {
@@ -135,89 +147,79 @@ function drawDots(ctx, W, H, total, index) {
 
 function drawCaption(ctx, W, H, story, page) {
   const p = story.pages[page.index];
-  const x0 = W * 0.06;
-  const pw = W * 0.88;
-  const y0 = H * 0.7;
-  const ph = H * 0.235;
+  const cx = W / 2;
+  const maxW = W * 0.86;
+  const appear = Math.min(1, page.local / 0.12);
+  const rise = (1 - appear) * 24;
 
-  // 살짝 떠오르는 등장
-  const rise = (1 - Math.min(1, page.local / 0.12)) * 30;
   ctx.save();
   ctx.translate(0, rise);
-  ctx.globalAlpha = Math.min(1, page.local / 0.12);
-
-  // 패널
-  ctx.shadowColor = 'rgba(60,40,70,0.28)';
-  ctx.shadowBlur = 34;
-  ctx.shadowOffsetY = 12;
-  roundRect(ctx, x0, y0, pw, ph, 40);
-  ctx.fillStyle = PALETTE.panel;
-  ctx.fill();
-  ctx.shadowColor = 'transparent';
-
-  if (p.key) {
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = PALETTE.accent;
-    roundRect(ctx, x0, y0, pw, ph, 40);
-    ctx.stroke();
-    // 별 태그
-    ctx.font = FONT(30, 800);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const tag = '⭐ 오늘의 한 문장';
-    const tw = ctx.measureText(tag).width + 40;
-    roundRect(ctx, W / 2 - tw / 2, y0 - 26, tw, 52, 26);
-    ctx.fillStyle = PALETTE.accent;
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.fillText(tag, W / 2, y0 + 1);
-  }
-
-  // 영어
-  ctx.fillStyle = p.key ? PALETTE.accent : PALETTE.ink;
+  ctx.globalAlpha = appear;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.font = FONT(p.key ? 60 : 52, 800);
-  const enH = drawWrap(ctx, p.en, W / 2, y0 + 40, pw - 90, (p.key ? 60 : 52) * 1.22);
 
-  // 한글
-  ctx.fillStyle = PALETTE.sub;
-  ctx.font = FONT(40, 600);
-  drawWrap(ctx, p.ko, W / 2, y0 + 40 + enH + 14, pw - 90, 46);
+  let y = H * 0.71;
 
-  // 엔딩 페이지: 오늘 배운 문장 리캡
-  if (p.ending && p.recap) {
-    ctx.fillStyle = PALETTE.gold;
-    ctx.font = FONT(34, 700);
-    ctx.fillText(`오늘 배운 문장: ${p.recap}`, W / 2, y0 + ph - 52);
+  if (p.key) {
+    outlinedText(ctx, '⭐ 오늘의 한 문장', cx, y, {
+      size: 30, weight: 800,
+      fill: 'rgba(255,214,236,0.62)', stroke: 'rgba(150,40,90,0.5)', strokeW: 3,
+    });
+    y += 48;
   }
 
+  // 영어 — 반투명 글씨 + 살짝 보이는 테두리
+  const enSize = p.key ? 60 : 52;
+  const enH = drawWrapOutlined(ctx, p.en, cx, y, maxW, enSize * 1.2, {
+    size: enSize, weight: 800,
+    fill: p.key ? 'rgba(255,255,255,0.64)' : 'rgba(255,255,255,0.48)',
+    stroke: p.key ? 'rgba(255,120,160,0.7)' : 'rgba(30,22,42,0.5)',
+    strokeW: enSize * (p.key ? 0.06 : 0.05),
+  });
+  y += enH + 12;
+
+  // 한글
+  drawWrapOutlined(ctx, p.ko, cx, y, maxW, 46, {
+    size: 38, weight: 600,
+    fill: 'rgba(255,255,255,0.44)', stroke: 'rgba(30,22,42,0.45)', strokeW: 2.4,
+  });
+
+  if (p.ending && p.recap) {
+    outlinedText(ctx, `오늘 배운 문장: ${p.recap}`, cx, H * 0.9, {
+      size: 32, weight: 700,
+      fill: 'rgba(255,228,150,0.62)', stroke: 'rgba(120,80,20,0.5)', strokeW: 2.6,
+    });
+  }
   ctx.restore();
 
-  // 브랜드 칩
-  ctx.font = FONT(28, 700);
+  // 브랜드 칩 (반투명 외곽선 텍스트)
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const chip = `📚 Daily English · Lv.${story.sentence.level} #${String(story.sentence.index).padStart(2, '0')}`;
-  const cw = ctx.measureText(chip).width + 44;
-  roundRect(ctx, (W - cw) / 2, H * 0.955, cw, 52, 26);
-  ctx.fillStyle = 'rgba(74,59,82,0.55)';
-  ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.fillText(chip, W / 2, H * 0.955 + 27);
+  outlinedText(
+    ctx,
+    `📚 Daily English · Lv.${story.sentence.level} #${String(story.sentence.index).padStart(2, '0')}`,
+    cx, H * 0.957,
+    { size: 27, weight: 700, fill: 'rgba(255,255,255,0.5)', stroke: 'rgba(20,15,30,0.5)', strokeW: 2.4 }
+  );
 }
 
 export function drawStoryFrame(ctx, W, H, { story, images, tSec }) {
   const page = pageAt(story, tSec);
   drawImageLayer(ctx, W, H, images, page);
-  // 가독성용 하단 그라데이션
-  const g = ctx.createLinearGradient(0, H * 0.6, 0, H);
+  // 가독성용 하단 그라데이션 (투명 자막이 잘 보이도록 살짝)
+  const g = ctx.createLinearGradient(0, H * 0.58, 0, H);
   g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, 'rgba(0,0,0,0.18)');
+  g.addColorStop(1, 'rgba(0,0,0,0.32)');
   ctx.fillStyle = g;
-  ctx.fillRect(0, H * 0.6, W, H * 0.4);
+  ctx.fillRect(0, H * 0.58, W, H * 0.42);
+  // 상단(리본) 살짝
+  const gt = ctx.createLinearGradient(0, 0, 0, H * 0.16);
+  gt.addColorStop(0, 'rgba(0,0,0,0.22)');
+  gt.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gt;
+  ctx.fillRect(0, 0, W, H * 0.16);
 
-  drawTopRibbon(ctx, W, H, story);
+  drawTopRibbon(ctx, W, H);
   drawDots(ctx, W, H, story.pages.length, page.index);
   drawCaption(ctx, W, H, story, page);
 }

@@ -34,19 +34,38 @@ npm run preview  # 빌드 결과 미리보기
 
 ## 🔑 Hugging Face 토큰 (이미지 생성에 필요 · 무료)
 
-이미지는 Hugging Face 무료 추론 API로 그립니다. **토큰이 있어야 동작**합니다.
+이미지는 Hugging Face 무료 추론 API(FLUX.1-schnell)로 그립니다. **토큰이 있어야 동작**합니다.
+토큰은 <https://huggingface.co/settings/tokens> → **New token** → 권한 **Read** 로 만듭니다.
 
-1. <https://huggingface.co/settings/tokens> 접속 → **New token** → 권한 **Read** 로 생성
-2. 앱 상단 **🔑 HF** 버튼 → 토큰 입력란에 붙여넣고 **저장**
-   - 토큰은 **그 브라우저에만**(localStorage) 저장되며, 코드/저장소/빌드에는 포함되지 않습니다.
-3. 끝! 이제 `🎬 만들기`를 누르면 이미지를 그려서 릴스를 만듭니다.
+앱 상단 **🔑 HF** 버튼을 누르면 **두 가지 중 택1** 할 수 있습니다:
 
-> 로컬 개발(`npm run dev`)에서는 `.env.development.local` 의 `VITE_HF_TOKEN` 값을 자동으로 씁니다.
-> 이 파일은 `.gitignore(*.local)`로 저장소에 올라가지 않고, **production 빌드(docs/)에도 포함되지 않습니다.**
+### ① 🆓 무료 공용 토큰 사용 (사이트 운영자가 넣어둔 것)
+- 운영자가 **공용 토큰을 한 곳에 넣어두면**, 방문자는 토큰 없이 바로 사용할 수 있습니다.
+- 운영자가 넣는 곳(= 토큰 문서): **[`src/config/userToken.js`](src/config/userToken.js)**
+  ```js
+  export const PUBLIC_HF_TOKEN = 'hf_xxxxxxxx'; // ← 여기에 공용 토큰
+  ```
+  값을 넣고 `npm run build` 후 `git push` 하면 배포 사이트의 “무료 공용 토큰” 옵션이 활성화됩니다.
+- ⚠️ 이 값은 **공개 빌드(docs/)에 포함되어 노출**됩니다. **언제든 폐기/재발급 가능한 토큰**만 넣으세요.
+  사용량 한도가 빨리 닳을 수 있습니다. (비워두면 이 옵션은 비활성화됩니다.)
 
-> ⚠️ **보안**: GitHub Pages는 공개 정적 사이트라, 누군가 같은 토큰을 공유받으면 사용할 수 있습니다.
-> 토큰이 노출됐다면 위 링크에서 **Regenerate(재발급)** 하세요. 무료 추론은 사용량 제한이 있으니
-> 트래픽이 많아지면 [Inference Providers 유료 플랜] 또는 본인 서버 프록시를 권장합니다.
+### ② 🔑 내 토큰 넣기
+- 방문자가 자신의 토큰을 입력란에 붙여넣습니다. **그 브라우저에만**(localStorage) 저장되며
+  코드/저장소/빌드에는 포함되지 않습니다.
+
+> 로컬 개발(`npm run dev`)에서는 `.env.development.local` 의 `VITE_HF_TOKEN` 값을 자동 폴백으로 씁니다.
+> 이 파일은 `.gitignore(*.local)`로 저장소·**production 빌드(docs/)에 포함되지 않습니다.**
+
+### 📊 사용량 표시
+화면 맨 아래 **“🤗 Hugging Face 사용량”** 패널에서 **토큰 유효 여부**와, 응답에 사용량 헤더가 있으면
+**남은 횟수 / 한도 / 초기화 시각(한국시간, 약 N시간 후)** 을 보여줍니다.
+정확한 잔여 크레딧은 <https://huggingface.co/settings/billing> 에서도 확인할 수 있습니다.
+
+### 🛡️ 이미지 안전장치
+[`src/engine/imagegen.js`](src/engine/imagegen.js) 에 **네거티브 프롬프트**와 품질 지시문을 넣어
+성인/폭력/기괴/비교육적 이미지와 해부학·물리 오류(예: 리본을 입에 무는 등)를 줄였습니다.
+액세서리는 [`src/engine/story.js`](src/engine/story.js) 에서 **착용 위치까지 명시**합니다.
+(생성형 모델 특성상 100% 보장은 아니므로, 업로드 전 확인을 권장합니다.)
 
 ---
 
