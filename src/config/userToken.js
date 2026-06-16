@@ -14,4 +14,4 @@
 //    방문자는 각자 본인 토큰을 넣어야 합니다.
 // ============================================================================
 
-export const PUBLIC_HF_TOKEN = HUG_FACE_API_KEY;
+export const PUBLIC_HF_TOKEN = '';
