@@ -45,6 +45,8 @@ jobs:
           VITE_KLING_TOKEN: ${{ secrets.KLING_API_KEY }}
           VITE_VEO_TOKEN: ${{ secrets.VEO_API_KEY }}
           VITE_ZSKY_TOKEN: ${{ secrets.ZSKY_API_KEY }}
+          # Firebase 웹 config 를 JSON 한 줄로 담은 시크릿
+          VITE_FIREBASE_CONFIG: ${{ secrets.GOOGLE_FIRE_BASE }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
