@@ -18,14 +18,6 @@ const LS_KEY = (profile) => `english_shorts_progress_v1::${profile || 'guest'}`;
 
 const localBackend = {
   kind: 'local',
-  async signIn() {
-    // 무료 모드에서는 프로필 이름만 구분합니다 (없으면 'guest')
-    const saved = localStorage.getItem('english_shorts_profile');
-    return { uid: saved || 'guest', name: saved || '게스트', anonymous: true };
-  },
-  async setProfile(name) {
-    localStorage.setItem('english_shorts_profile', name || 'guest');
-  },
   async load(uid) {
     try {
       return JSON.parse(localStorage.getItem(LS_KEY(uid))) || emptyProgress();
@@ -60,6 +52,12 @@ function createFirebaseBackend() {
   }
   return {
     kind: 'firebase',
+    async onAuth(cb) {
+      const { auth, authMod } = await ensure();
+      return authMod.onAuthStateChanged(auth, (u) =>
+        cb(u ? { uid: u.uid, name: u.displayName || u.email || '사용자' } : null)
+      );
+    },
     async signIn() {
       const { auth, authMod } = await ensure();
       const provider = new authMod.GoogleAuthProvider();
@@ -67,7 +65,10 @@ function createFirebaseBackend() {
       const u = res.user;
       return { uid: u.uid, name: u.displayName || u.email, anonymous: false };
     },
-    async setProfile() {/* Firebase는 로그인 계정이 곧 프로필 */},
+    async signOut() {
+      const { auth, authMod } = await ensure();
+      await authMod.signOut(auth);
+    },
     async load(uid) {
       const { db, fsMod } = await ensure();
       const ref = fsMod.doc(db, 'progress', uid);
@@ -82,8 +83,32 @@ function createFirebaseBackend() {
   };
 }
 
-export const backend = FIREBASE_ENABLED ? createFirebaseBackend() : localBackend;
+const firebaseBackend = FIREBASE_ENABLED ? createFirebaseBackend() : null;
 export const usingFirebase = FIREBASE_ENABLED;
+
+// ---------------------------------------------------------------------------
+//  세션 — 로그인 상태에 따라 백엔드/uid 선택
+//   · 로그인(Firebase) → Firestore(progress/{uid})
+//   · 비로그인/게스트  → localStorage('guest')
+// ---------------------------------------------------------------------------
+let session = { backend: localBackend, uid: 'guest' };
+export function selectSession(user) {
+  session = user && firebaseBackend ? { backend: firebaseBackend, uid: user.uid } : { backend: localBackend, uid: 'guest' };
+  return session;
+}
+
+// 로그인 상태 구독 (Firebase 미설정이면 즉시 null 통보)
+export function subscribeAuth(cb) {
+  if (!firebaseBackend) { cb(null); return () => {}; }
+  let unsub = () => {};
+  let cancelled = false;
+  firebaseBackend.onAuth((u) => { if (!cancelled) cb(u); })
+    .then((fn) => { if (cancelled) fn(); else unsub = fn; })
+    .catch((e) => console.warn('[auth] 구독 실패', e));
+  return () => { cancelled = true; unsub(); };
+}
+export async function signInGoogle() { if (!firebaseBackend) throw new Error('Firebase 미설정'); return firebaseBackend.signIn(); }
+export async function signOutUser() { if (firebaseBackend) await firebaseBackend.signOut(); }
 
 // ---------------------------------------------------------------------------
 //  진도 로직 (백엔드 무관)
@@ -121,34 +146,27 @@ export function nextSentence(progress) {
   return { sentence: next, completedCount, perLevelDone, message, finished: false };
 }
 
-export async function loadProgress(uid) {
-  return backend.load(uid);
+export async function loadProgress() {
+  return session.backend.load(session.uid);
 }
 
-export async function markDone(uid, sentence, meta = {}) {
-  const data = await backend.load(uid);
+export async function markDone(sentence, meta = {}) {
+  const data = await session.backend.load(session.uid);
   data.completed = data.completed || {};
   data.history = data.history || [];
   if (!data.completed[sentence.id]) {
     data.completed[sentence.id] = { date: todayStr(), ...meta };
-    data.history.unshift({
-      id: sentence.id,
-      en: sentence.en,
-      ko: sentence.ko,
-      level: sentence.level,
-      date: todayStr(),
-      ...meta,
-    });
+    data.history.unshift({ id: sentence.id, en: sentence.en, ko: sentence.ko, level: sentence.level, date: todayStr(), ...meta });
   }
-  await backend.save(uid, data);
+  await session.backend.save(session.uid, data);
   return data;
 }
 
-export async function undoDone(uid, sentenceId) {
-  const data = await backend.load(uid);
+export async function undoDone(sentenceId) {
+  const data = await session.backend.load(session.uid);
   if (data.completed) delete data.completed[sentenceId];
   if (data.history) data.history = data.history.filter((h) => h.id !== sentenceId);
-  await backend.save(uid, data);
+  await session.backend.save(session.uid, data);
   return data;
 }
 

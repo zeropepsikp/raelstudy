@@ -27,6 +27,9 @@ body {
 .brand .muted { font-size: 13px; font-weight: 600; margin-left: 8px; }
 .muted { color: var(--muted); }
 .userbox { display: flex; align-items: center; gap: 10px; }
+.welcome { font-weight: 800; color: var(--brand); font-size: 14px; }
+.btn.login { padding: 8px 14px; border-radius: 999px; font-size: 13px; box-shadow: none; }
+.btn.login:disabled { opacity: .6; }
 .badge { background: #eef0fb; color: var(--brand); font-weight: 700; font-size: 12px; padding: 6px 10px; border-radius: 999px; }
 .link { background: none; border: none; color: var(--brand); font-weight: 700; cursor: pointer; font-size: 14px; }
 .link.danger { color: #e05a6b; }

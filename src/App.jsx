@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ART_STYLES, MUSIC_MOODS, DEFAULTS, byId } from './data/concepts.js';
 import { CURRICULUM, LEVEL_TITLES, COUNT_PER_LEVEL, TOTAL_COUNT, getById } from './data/curriculum.js';
-import { backend, usingFirebase, loadProgress, nextSentence, markDone, undoDone } from './firebase/store.js';
+import { usingFirebase, loadProgress, nextSentence, markDone, undoDone, subscribeAuth, signInGoogle, signOutUser, selectSession } from './firebase/store.js';
 import { buildStory, buildVideoStory } from './engine/story.js';
 import { generateStoryImages, checkToken, onUsage, getLastUsage } from './engine/imagegen.js';
 import { generateStoryClips } from './engine/videoProviders.js';
@@ -16,7 +16,8 @@ const fmtKST = (d) =>
   new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 
 export default function App() {
-  const [user, setUser] = useState(null);
+  const [authUser, setAuthUser] = useState(null);
+  const [authBusy, setAuthBusy] = useState(false);
   const [progress, setProgress] = useState({ completed: {}, history: [] });
   const [options, setOptions] = useState(DEFAULTS);
   const [selectedId, setSelectedId] = useState(null);
@@ -50,12 +51,24 @@ export default function App() {
   const artSuffix = byId(ART_STYLES, options.artStyle).suffix;
 
   useEffect(() => {
-    (async () => {
-      const u = await backend.signIn();
-      setUser(u);
-      setProgress(await loadProgress(u.uid));
-    })();
+    selectSession(null);
+    loadProgress().then(setProgress).catch(() => {});
+    const unsub = subscribeAuth(async (u) => {
+      setAuthUser(u);
+      selectSession(u);
+      try { setProgress(await loadProgress()); } catch (e) { console.warn(e); }
+    });
+    return unsub;
   }, []);
+
+  async function handleLogin() {
+    setAuthBusy(true);
+    try { await signInGoogle(); } catch (e) { alert('로그인 실패: ' + (e?.message || e)); } finally { setAuthBusy(false); }
+  }
+  async function handleLogout() {
+    setAuthBusy(true);
+    try { await signOutUser(); } catch (e) { console.warn(e); } finally { setAuthBusy(false); }
+  }
   useEffect(() => onUsage(setUsage), []);
 
   async function recheckHf() { setHfStatus('checking'); setHfStatus(await checkToken()); }
@@ -141,7 +154,7 @@ export default function App() {
   }
   async function finishResult(res) {
     setResult({ ...res, sentence });
-    setProgress(await markDone(user.uid, sentence, { ext: res.ext, kind: topMode }));
+    setProgress(await markDone(sentence, { ext: res.ext, kind: topMode }));
     setPhase('done');
     setStatus('✅ 완성! 아래에서 미리보고 다운로드하세요.');
     recheckHf();
@@ -155,14 +168,7 @@ export default function App() {
     stopPreviewRef.current = playStoryPreview({ canvas: canvasRef.current, story, images, narration: options.narration, onDone: () => setPreviewing(false) });
   }
 
-  async function handleUndo(id) { setProgress(await undoDone(user.uid, id)); }
-  async function changeProfile() {
-    const name = window.prompt('프로필 이름 (기기 안에서 진도를 구분)', user?.name || '게스트');
-    if (name == null) return;
-    await backend.setProfile(name);
-    const u = await backend.signIn();
-    setUser(u); setProgress(await loadProgress(u.uid));
-  }
+  async function handleUndo(id) { setProgress(await undoDone(id)); }
 
   const done = progress.completed || {};
   const completedCount = Object.keys(done).length;
@@ -175,9 +181,19 @@ export default function App() {
       <header className="topbar">
         <div className="brand">📖 영어 동화 공장 <span className="muted">English Story Factory</span></div>
         <div className="userbox">
-          <span className="badge">{usingFirebase ? '☁️ Firebase' : '💾 로컬'}</span>
           <button className={activeTokenOk ? 'link ok' : 'link warn'} onClick={() => setShowToken((s) => !s)}>🔑 토큰 {activeTokenOk ? '연결됨' : '설정'}</button>
-          <button className="link" onClick={changeProfile}>👤 {user?.name || '...'}</button>
+          {usingFirebase ? (
+            authUser ? (
+              <>
+                <span className="welcome">환영해요 {authUser.name}! 🎉</span>
+                <button className="btn login" onClick={handleLogout} disabled={authBusy}>로그아웃</button>
+              </>
+            ) : (
+              <button className="btn login" onClick={handleLogin} disabled={authBusy}>{authBusy ? '로그인 중…' : '🔐 Google 로그인'}</button>
+            )
+          ) : (
+            <span className="muted small">게스트 · 로컬 저장</span>
+          )}
         </div>
       </header>
 
