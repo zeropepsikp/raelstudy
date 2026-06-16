@@ -1,51 +1,38 @@
 // ============================================================================
-//  영상 공장 — 타임라인 + 오디오 + 렌더 + 녹화를 하나로 묶는 오케스트레이터.
-//   · generateVideo() : 실제 파일(MP4/WebM) 생성 (실시간 녹화)
-//   · playPreview()   : 녹화 없이 미리보기 재생 (Web Speech 음성)
-//   · drawStill()     : 한 프레임만 그려서 썸네일/정지화면 표시
+//  영상 공장 (동화 슬라이드쇼) — 생성된 이미지들로 릴스를 녹화/미리보기.
+//  이미지 생성은 App 에서 imagegen.generateStoryImages 로 먼저 수행하고
+//  여기서는 그 결과(images)를 받아 슬라이드쇼로 만듭니다.
 // ============================================================================
 
-import { THEMES, byId } from '../data/concepts.js';
-import { buildTimeline, beatAt } from './storyline.js';
-import { createAudioEngine } from './audio.js';
+import { createStoryAudio } from './audio.js';
 import { createRecorder } from './recorder.js';
-import { drawFrame } from './render.js';
+import { drawStoryFrame, pageAt } from './render.js';
 import { speakPreview, cancelPreviewSpeech } from './tts.js';
 
 const W = 1080;
 const H = 1920;
 
-export async function generateVideo({ canvas, sentence, options, onProgress = () => {}, onStatus = () => {} }) {
+export async function generateStoryVideo({ canvas, story, images, music, onProgress = () => {}, onStatus = () => {} }) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  const palette = byId(THEMES, options.theme);
-  const timeline = buildTimeline(sentence, options);
 
-  onStatus('🎵 음악·음성 준비 중...');
-  const audio = createAudioEngine(options.music);
-  const voiceCount = await audio.prepareNarration(timeline);
-
-  onStatus(
-    voiceCount > 0
-      ? '🎬 녹화 중... 영상 길이만큼 실시간으로 걸려요 (음성 포함)'
-      : '🎬 녹화 중... 영상 길이만큼 실시간으로 걸려요 (음악 + 단어 강조 + 자막)'
-  );
-
-  drawFrame(ctx, W, H, { timeline, tSec: 0, options, palette });
+  onStatus('🎬 릴스 녹화 중... (영상 길이만큼 실시간)');
+  const audio = createStoryAudio(music);
+  drawStoryFrame(ctx, W, H, { story, images, tSec: 0 });
   const recorder = createRecorder(canvas, audio.stream, { fps: 30 });
 
   const startWall = performance.now();
-  audio.start(timeline);
+  audio.start(story);
   recorder.start();
 
   await new Promise((resolve) => {
     function loop() {
       const tSec = (performance.now() - startWall) / 1000;
-      const tt = Math.min(tSec, timeline.duration);
-      drawFrame(ctx, W, H, { timeline, tSec: tt, options, palette });
-      onProgress(Math.min(1, tSec / timeline.duration));
-      if (tSec >= timeline.duration + 0.12) return resolve();
+      const tt = Math.min(tSec, story.duration);
+      drawStoryFrame(ctx, W, H, { story, images, tSec: tt });
+      onProgress(Math.min(1, tSec / story.duration));
+      if (tSec >= story.duration + 0.15) return resolve();
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
@@ -60,37 +47,33 @@ export async function generateVideo({ canvas, sentence, options, onProgress = ()
     url,
     mime: recorder.mime || 'video/webm',
     ext: recorder.ext,
-    duration: timeline.duration,
+    duration: story.duration,
     sizeMB: blob.size / 1048576,
-    voiceCount,
   };
 }
 
-export function playPreview({ canvas, sentence, options, onProgress = () => {}, onDone = () => {} }) {
+export function playStoryPreview({ canvas, story, images, narration = true, onProgress = () => {}, onDone = () => {} }) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  const palette = byId(THEMES, options.theme);
-  const timeline = buildTimeline(sentence, options);
   let raf = 0;
   let stopped = false;
-  let lastBeat = null;
+  let lastPage = -1;
   const startWall = performance.now();
 
   function loop() {
     if (stopped) return;
     const tSec = (performance.now() - startWall) / 1000;
-    const tt = Math.min(tSec, timeline.duration);
-    drawFrame(ctx, W, H, { timeline, tSec: tt, options, palette });
-    const beat = beatAt(timeline, tt);
-    if (options.narration && beat.id !== lastBeat) {
-      lastBeat = beat.id;
-      if (beat.speak && ['karaoke', 'greet', 'bubble'].includes(beat.kind)) {
-        speakPreview(beat.speak);
-      }
+    const tt = Math.min(tSec, story.duration);
+    drawStoryFrame(ctx, W, H, { story, images, tSec: tt });
+    const page = pageAt(story, tt);
+    if (narration && page.index !== lastPage) {
+      lastPage = page.index;
+      const line = story.pages[page.index].en.replace(/[🌙⭐📖]/g, '');
+      speakPreview(line, { rate: 0.92, pitch: 1.5 }); // 귀여운 톤(높은 피치)
     }
-    onProgress(Math.min(1, tSec / timeline.duration));
-    if (tSec >= timeline.duration) {
+    onProgress(Math.min(1, tSec / story.duration));
+    if (tSec >= story.duration) {
       stopped = true;
       cancelPreviewSpeech();
       onDone();
@@ -99,7 +82,6 @@ export function playPreview({ canvas, sentence, options, onProgress = () => {}, 
     raf = requestAnimationFrame(loop);
   }
   raf = requestAnimationFrame(loop);
-
   return () => {
     stopped = true;
     cancelAnimationFrame(raf);
@@ -107,13 +89,19 @@ export function playPreview({ canvas, sentence, options, onProgress = () => {}, 
   };
 }
 
-export function drawStill({ canvas, sentence, options, tSec = null }) {
+export function drawStoryStill({ canvas, story, images, tSec = null }) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  const palette = byId(THEMES, options.theme);
-  const timeline = buildTimeline(sentence, options);
-  const teach = timeline.beats.find((b) => b.kind === 'karaoke') || timeline.beats[0];
-  const t = tSec == null ? teach.t0 + teach.dur * 0.5 : tSec;
-  drawFrame(ctx, W, H, { timeline, tSec: t, options, palette });
+  // 기본: 학습 문장(key) 페이지 또는 첫 페이지
+  let t = 0;
+  if (tSec != null) t = tSec;
+  else {
+    let acc = 0;
+    for (const p of story.pages) {
+      if (p.key) { t = acc + p.dur * 0.4; break; }
+      acc += p.dur;
+    }
+  }
+  drawStoryFrame(ctx, W, H, { story, images, tSec: t });
 }

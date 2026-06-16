@@ -162,3 +162,49 @@ export function createAudioEngine(moodId) {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+//  동화 슬라이드쇼용 오디오 — 배경음악 + 페이지 넘김 효과음(저작권 0원).
+//  (녹화 음성은 무료 범위에서 안정적으로 담기 어려워 미리보기 Web Speech 로 제공)
+// ---------------------------------------------------------------------------
+export function createStoryAudio(moodId) {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  const master = ctx.createGain();
+  master.gain.value = 0.9;
+  const dest = ctx.createMediaStreamDestination();
+  master.connect(ctx.destination);
+  master.connect(dest);
+
+  const musicGain = ctx.createGain();
+  musicGain.gain.value = 0.18;
+  musicGain.connect(master);
+  const sfxGain = ctx.createGain();
+  sfxGain.gain.value = 0.4;
+  sfxGain.connect(master);
+
+  const mood = byId(MUSIC_MOODS, moodId);
+
+  return {
+    ctx,
+    stream: dest.stream,
+    start(story) {
+      if (ctx.state === 'suspended') ctx.resume();
+      const t0 = ctx.currentTime + 0.15;
+      scheduleMusic(ctx, musicGain, mood, t0, story.duration);
+      sparkle(ctx, sfxGain, t0 + 0.05);
+      let acc = 0;
+      for (const p of story.pages) {
+        if (acc > 0) chime(ctx, sfxGain, t0 + acc); // 페이지 넘김
+        acc += p.dur;
+      }
+    },
+    stop() {
+      try {
+        ctx.close();
+      } catch {
+        /* 무시 */
+      }
+    },
+  };
+}

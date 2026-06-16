@@ -1,13 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  BACKGROUNDS, CHARACTERS, THEMES, MUSIC_MOODS, LENGTHS, MOTIONS,
-  DEFAULTS, dailyCombo, byId,
-} from './data/concepts.js';
+import { ART_STYLES, MUSIC_MOODS, DEFAULTS, byId } from './data/concepts.js';
 import { CURRICULUM, LEVEL_TITLES, COUNT_PER_LEVEL, TOTAL_COUNT, getById } from './data/curriculum.js';
-import {
-  backend, usingFirebase, loadProgress, nextSentence, markDone, undoDone,
-} from './firebase/store.js';
-import { generateVideo, playPreview, drawStill } from './engine/videoFactory.js';
+import { backend, usingFirebase, loadProgress, nextSentence, markDone, undoDone } from './firebase/store.js';
+import { buildStory } from './engine/story.js';
+import { generateStoryImages, hasToken, getToken, setToken } from './engine/imagegen.js';
+import { generateStoryVideo, playStoryPreview, drawStoryStill } from './engine/videoFactory.js';
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
@@ -18,24 +15,31 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(null);
   const [tab, setTab] = useState('make');
 
+  const [story, setStory] = useState(null);
+  const [images, setImages] = useState([]);
+  const [phase, setPhase] = useState('idle'); // idle | storyReady | generatingImages | recording | done
   const [previewing, setPreviewing] = useState(false);
-  const [generating, setGenerating] = useState(false);
   const [pct, setPct] = useState(0);
   const [status, setStatus] = useState('');
   const [result, setResult] = useState(null);
+
+  const [showToken, setShowToken] = useState(false);
+  const [tokenField, setTokenField] = useState('');
+  const [tokenSet, setTokenSet] = useState(hasToken());
 
   const canvasRef = useRef(null);
   const stopPreviewRef = useRef(null);
 
   const setOpt = (k, v) => setOptions((o) => ({ ...o, [k]: v }));
+  const generating = phase === 'generatingImages' || phase === 'recording';
 
   const next = useMemo(() => nextSentence(progress), [progress]);
   const sentence = useMemo(
     () => getById(selectedId) || next.sentence || CURRICULUM[0],
     [selectedId, next.sentence]
   );
+  const artSuffix = byId(ART_STYLES, options.artStyle).suffix;
 
-  // 최초 로그인(무료=로컬) + 진도 로드
   useEffect(() => {
     (async () => {
       const u = await backend.signIn();
@@ -44,71 +48,108 @@ export default function App() {
     })();
   }, []);
 
-  // 선택/옵션 바뀌면 정지화면(썸네일) 갱신
+  // 정지화면(썸네일) 갱신
   useEffect(() => {
-    if (!canvasRef.current || previewing || generating || !sentence) return;
-    drawStill({ canvas: canvasRef.current, sentence, options });
-  }, [sentence, options, previewing, generating]);
+    if (!canvasRef.current || previewing || generating) return;
+    if (story) drawStoryStill({ canvas: canvasRef.current, story, images });
+  }, [story, images, previewing, generating]);
 
-  function handlePreview() {
-    if (previewing) {
-      stopPreviewRef.current?.();
-      setPreviewing(false);
-      return;
-    }
+  // 문장을 바꾸면 스토리 초기화
+  useEffect(() => {
+    setStory(null);
+    setImages([]);
     setResult(null);
-    setPreviewing(true);
-    stopPreviewRef.current = playPreview({
-      canvas: canvasRef.current,
-      sentence,
-      options,
-      onDone: () => setPreviewing(false),
-    });
+    setPhase('idle');
+  }, [selectedId]);
+
+  function rollStory() {
+    stopPreviewRef.current?.();
+    setPreviewing(false);
+    const s = buildStory(sentence, Date.now());
+    setStory(s);
+    setImages(new Array(s.pages.length).fill(null));
+    setResult(null);
+    setPhase('storyReady');
+    setStatus('이야기가 준비됐어요! 🎬 만들기를 누르면 이미지를 그려서 영상으로 만듭니다.');
   }
 
-  async function handleGenerate() {
-    if (generating) return;
+  async function handleMake() {
+    if (!story || generating) return;
+    if (!hasToken()) {
+      setShowToken(true);
+      setStatus('🔑 먼저 Hugging Face 토큰을 입력해 주세요 (무료).');
+      return;
+    }
     stopPreviewRef.current?.();
     setPreviewing(false);
     setResult(null);
-    setGenerating(true);
     setPct(0);
+    setPhase('generatingImages');
+    const n = story.pages.length;
     try {
-      const res = await generateVideo({
+      const imgs = await generateStoryImages(story, artSuffix, {
+        onProgress: (i, total) => {
+          setStatus(`🖼️ 귀여운 이미지 그리는 중... ${Math.min(i + 1, total)}/${total}`);
+          setPct((i / total) * 0.7);
+        },
+        onImage: (i, img) => setImages((prev) => { const a = [...prev]; a[i] = img; return a; }),
+      });
+      setImages(imgs);
+
+      setPhase('recording');
+      const res = await generateStoryVideo({
         canvas: canvasRef.current,
-        sentence,
-        options,
-        onProgress: setPct,
+        story,
+        images: imgs,
+        music: options.music,
+        onProgress: (p) => setPct(0.7 + p * 0.3),
         onStatus: setStatus,
       });
-      setResult({ ...res, sentence }); // 생성 시점의 문장을 같이 저장(파일명/표시용)
-      // 진도 기록(오늘 분량 완료) + 사용한 컨셉 저장
-      const updated = await markDone(user.uid, sentence, {
-        background: options.background,
-        character: options.character,
-        theme: options.theme,
-        ext: res.ext,
-      });
+      setResult({ ...res, sentence });
+      const updated = await markDone(user.uid, sentence, { ext: res.ext, kind: 'story' });
       setProgress(updated);
+      setPhase('done');
       setStatus('✅ 완성! 아래에서 미리보고 다운로드하세요.');
     } catch (e) {
       console.error(e);
-      setStatus('⚠️ 생성 중 오류: ' + (e?.message || e));
-    } finally {
-      setGenerating(false);
+      if (e.code === 'NO_TOKEN' || e.code === 'BAD_TOKEN') {
+        setShowToken(true);
+        setStatus(e.code === 'BAD_TOKEN' ? '⚠️ 토큰이 올바르지 않아요. 다시 확인해 주세요.' : '🔑 토큰을 입력해 주세요.');
+      } else {
+        setStatus('⚠️ 오류: ' + (e?.message || e));
+      }
+      setPhase('storyReady');
     }
+  }
+
+  function handlePreview() {
+    if (previewing) { stopPreviewRef.current?.(); setPreviewing(false); return; }
+    if (!story) return;
+    setResult(null);
+    setPreviewing(true);
+    stopPreviewRef.current = playStoryPreview({
+      canvas: canvasRef.current,
+      story,
+      images,
+      narration: options.narration,
+      onDone: () => setPreviewing(false),
+    });
   }
 
   async function handleUndo(id) {
     setProgress(await undoDone(user.uid, id));
   }
 
-  function applyDaily() {
-    setOptions((o) => ({ ...o, ...dailyCombo(sentence.id) }));
+  function saveToken() {
+    setToken(tokenField);
+    setTokenSet(hasToken());
+    setTokenField('');
+    setShowToken(false);
+    setStatus(hasToken() ? '✅ 토큰 저장됨. 이제 만들기를 누르세요!' : '토큰이 비워졌습니다.');
   }
 
   async function changeProfile() {
-    const name = window.prompt('프로필 이름 (기기 안에서 진도를 구분합니다)', user?.name || '게스트');
+    const name = window.prompt('프로필 이름 (기기 안에서 진도를 구분)', user?.name || '게스트');
     if (name == null) return;
     await backend.setProfile(name);
     const u = await backend.signIn();
@@ -118,19 +159,39 @@ export default function App() {
 
   const done = progress.completed || {};
   const completedCount = Object.keys(done).length;
-  const fileName = result
-    ? `english_${result.sentence.id}_${todayStr()}.${result.ext}`
-    : '';
+  const fileName = result ? `english_story_${result.sentence.id}_${todayStr()}.${result.ext}` : '';
+  const imagesReady = images.length > 0 && images.every((x) => x !== null) && phase !== 'generatingImages';
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">📚 매일 영어 쇼츠 공장 <span className="muted">Daily English Shorts</span></div>
+        <div className="brand">📖 영어 동화 릴스 공장 <span className="muted">English Story Reels</span></div>
         <div className="userbox">
-          <span className="badge">{usingFirebase ? '☁️ Firebase' : '💾 로컬 저장'}</span>
+          <span className="badge">{usingFirebase ? '☁️ Firebase' : '💾 로컬'}</span>
+          <button className={tokenSet ? 'link ok' : 'link warn'} onClick={() => setShowToken((s) => !s)}>
+            🔑 HF {tokenSet ? '연결됨' : '필요'}
+          </button>
           <button className="link" onClick={changeProfile}>👤 {user?.name || '...'}</button>
         </div>
       </header>
+
+      {showToken && (
+        <div className="tokenbox">
+          <b>🔑 Hugging Face 토큰 (무료)</b>
+          <p className="muted small">
+            이미지 생성에 필요합니다. <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">huggingface.co/settings/tokens</a>
+            에서 <b>Read</b> 권한 토큰을 만들어 붙여넣으세요. 토큰은 이 브라우저에만 저장되며 코드/저장소에는 올라가지 않습니다.
+          </p>
+          <div className="tokenrow">
+            <input
+              className="select" type="password" placeholder="hf_..."
+              value={tokenField} onChange={(e) => setTokenField(e.target.value)}
+            />
+            <button className="btn primary" onClick={saveToken}>저장</button>
+          </div>
+          <p className="muted small">⚠️ 공개 사이트(GitHub Pages)에서는 토큰이 브라우저에 보관됩니다. 외부에 노출됐다면 위 링크에서 <b>재발급(Regenerate)</b> 하세요.</p>
+        </div>
+      )}
 
       <nav className="tabs">
         <button className={tab === 'make' ? 'tab on' : 'tab'} onClick={() => setTab('make')}>🎬 만들기</button>
@@ -141,7 +202,6 @@ export default function App() {
 
       {tab === 'make' ? (
         <main className="layout">
-          {/* 왼쪽: 옵션 */}
           <section className="panel options">
             <div className="reco">
               <div className="reco-title">오늘의 진행 상황</div>
@@ -166,12 +226,8 @@ export default function App() {
               )}
             </div>
 
-            <Field label="① 문장 고르기">
-              <select
-                className="select"
-                value={sentence.id}
-                onChange={(e) => setSelectedId(e.target.value)}
-              >
+            <Field label="① 오늘의 영어 문장">
+              <select className="select" value={sentence.id} onChange={(e) => setSelectedId(e.target.value)}>
                 {[1, 2, 3, 4, 5].map((lv) => (
                   <optgroup key={lv} label={LEVEL_TITLES[lv]}>
                     {CURRICULUM.filter((s) => s.level === lv).map((s) => (
@@ -182,64 +238,76 @@ export default function App() {
                   </optgroup>
                 ))}
               </select>
-              <div className="picked">
-                <b>{sentence.en}</b><span className="muted"> · {sentence.ko}</span>
-              </div>
+              <div className="picked"><b>{sentence.en}</b><span className="muted"> · {sentence.ko}</span></div>
             </Field>
 
-            <Field label="② 배경">
-              <Chips items={BACKGROUNDS} value={options.background} onPick={(v) => setOpt('background', v)} />
+            <Field label="② 그림 스타일">
+              <Chips items={ART_STYLES} value={options.artStyle} onPick={(v) => setOpt('artStyle', v)} />
             </Field>
-            <Field label="③ 캐릭터">
-              <Chips items={CHARACTERS} value={options.character} onPick={(v) => setOpt('character', v)} />
-            </Field>
-            <Field label="④ 컬러 테마">
-              <Chips items={THEMES} value={options.theme} onPick={(v) => setOpt('theme', v)} />
-            </Field>
-            <Field label="⑤ 음악 무드">
+            <Field label="③ 배경 음악">
               <Chips items={MUSIC_MOODS} value={options.music} onPick={(v) => setOpt('music', v)} />
             </Field>
-            <Field label="⑥ 캐릭터 동작">
-              <Chips items={MOTIONS} value={options.motion} onPick={(v) => setOpt('motion', v)} />
-            </Field>
-            <Field label="⑦ 영상 길이">
-              <Chips items={LENGTHS} value={options.length} onPick={(v) => setOpt('length', v)} />
-            </Field>
-
             <label className="switch">
-              <input
-                type="checkbox"
-                checked={options.narration}
-                onChange={(e) => setOpt('narration', e.target.checked)}
-              />
-              미리보기에서 영어 음성 듣기 (브라우저 내장 · 무료)
+              <input type="checkbox" checked={options.narration} onChange={(e) => setOpt('narration', e.target.checked)} />
+              미리보기에서 귀여운 영어 음성 듣기 (브라우저 내장 · 무료)
             </label>
 
-            <button className="btn ghost full" onClick={applyDaily}>🎲 오늘의 랜덤 조합 적용</button>
+            <button className="btn ghost full big" onClick={rollStory} disabled={generating}>
+              🎲 랜덤 스토리 생성
+            </button>
+
+            {story && (
+              <div className="storyinfo">
+                <div className="facts">
+                  <span>🧸 {story.facts.who}</span>
+                  <span>📍 {story.facts.where}</span>
+                  <span>🕐 {story.facts.when}</span>
+                  <span>🎁 {story.facts.what}</span>
+                </div>
+                <div className="storymeta">
+                  📄 {story.pages.length}장면 · ⏱️ 약 {Math.round(story.duration)}초
+                </div>
+                <ol className="pagelist">
+                  {story.pages.map((p, i) => (
+                    <li key={i} className={p.key ? 'key' : ''}>
+                      <span className="pthumb">
+                        {images[i] ? <img src={images[i].url} alt="" /> : <i className="ph">{i + 1}</i>}
+                      </span>
+                      <span className="ptext"><b>{p.en}</b><br /><span className="muted">{p.ko}</span></span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
           </section>
 
-          {/* 오른쪽: 미리보기 + 생성 */}
           <section className="panel preview">
             <div className="phone">
               <canvas ref={canvasRef} className="screen" />
+              {!story && <div className="phone-idle">🎲 <b>랜덤 스토리 생성</b>을<br />눌러 시작하세요</div>}
               {(previewing || generating) && (
                 <div className="progress"><i style={{ width: `${pct * 100}%` }} /></div>
               )}
             </div>
 
             <div className="controls">
-              <button className="btn" onClick={handlePreview} disabled={generating}>
-                {previewing ? '⏹ 미리보기 정지' : '▶ 미리보기'}
+              <button className="btn" onClick={handlePreview} disabled={!story || generating || !imagesReady}>
+                {previewing ? '⏹ 정지' : '▶ 미리보기'}
               </button>
-              <button className="btn primary" onClick={handleGenerate} disabled={generating}>
-                {generating ? `🎬 생성 중 ${Math.round(pct * 100)}%` : '🎬 영상 만들기'}
+              <button className="btn primary" onClick={handleMake} disabled={!story || generating}>
+                {phase === 'generatingImages' ? `🖼️ ${Math.round(pct * 100)}%`
+                  : phase === 'recording' ? `🎬 ${Math.round(pct * 100)}%`
+                  : '🎬 만들기'}
               </button>
             </div>
+            {!imagesReady && story && phase === 'storyReady' && (
+              <p className="hint">미리보기는 ‘만들기’로 이미지를 만든 뒤 가능합니다.</p>
+            )}
             {status && <p className="status">{status}</p>}
 
             {result && (
               <div className="result">
-                <video className="resultvid" src={result.url} controls playsInline />
+                <video className="resultvid" src={result.url} controls playsInline loop />
                 <div className="result-meta">
                   <span>형식 <b>.{result.ext.toUpperCase()}</b></span>
                   <span>길이 <b>{Math.round(result.duration)}초</b></span>
@@ -247,8 +315,8 @@ export default function App() {
                 </div>
                 <a className="btn primary full" href={result.url} download={fileName}>⬇️ 다운로드 ({fileName})</a>
                 <p className="hint">
-                  세로 1080×1920 · 유튜브 쇼츠 & 인스타 릴스 업로드용.
-                  {result.ext === 'webm' && ' (이 브라우저는 WebM로 저장됨 — 인스타용 MP4가 필요하면 README의 변환 안내 참고)'}
+                  세로 1080×1920 · 유튜브 쇼츠 & 인스타 릴스용.
+                  {result.ext === 'webm' && ' (이 브라우저는 WebM 저장 — 릴스용 MP4는 README 변환 안내 참고)'}
                 </p>
               </div>
             )}
@@ -259,31 +327,21 @@ export default function App() {
       )}
 
       <footer className="foot">
-        무료 모드로 동작 중 · 음성/자연스러운 TTS·클라우드 저장 등 업그레이드는 <code>README.md</code> 참고
+        무료 모드 · 이미지=Hugging Face FLUX.1-schnell · 음성/저장 업그레이드는 <code>README.md</code> 참고
       </footer>
     </div>
   );
 }
 
 function Field({ label, children }) {
-  return (
-    <div className="field">
-      <div className="field-label">{label}</div>
-      {children}
-    </div>
-  );
+  return <div className="field"><div className="field-label">{label}</div>{children}</div>;
 }
 
 function Chips({ items, value, onPick }) {
   return (
     <div className="chips">
       {items.map((it) => (
-        <button
-          key={it.id}
-          className={value === it.id ? 'chip on' : 'chip'}
-          onClick={() => onPick(it.id)}
-          title={it.desc || ''}
-        >
+        <button key={it.id} className={value === it.id ? 'chip on' : 'chip'} onClick={() => onPick(it.id)}>
           {it.label}
         </button>
       ))}
@@ -296,28 +354,19 @@ function Collection({ progress, onUndo }) {
   const byLevel = useMemo(() => {
     const m = { 1: [], 2: [], 3: [], 4: [], 5: [] };
     for (const s of CURRICULUM) {
-      if (progress.completed?.[s.id]) {
-        m[s.level].push({ ...s, date: progress.completed[s.id].date });
-      }
+      if (progress.completed?.[s.id]) m[s.level].push({ ...s, date: progress.completed[s.id].date });
     }
     return m;
   }, [progress]);
 
   if (history.length === 0) {
-    return (
-      <main className="layout single">
-        <div className="empty">
-          아직 만든 영상이 없어요. <b>만들기</b> 탭에서 첫 영상을 만들어 보세요! 🎬
-        </div>
-      </main>
-    );
+    return <main className="layout single"><div className="empty">아직 만든 동화가 없어요. <b>만들기</b> 탭에서 첫 영어 동화 릴스를 만들어 보세요! 📖</div></main>;
   }
-
   return (
     <main className="layout single">
       <div className="panel">
         <h2 className="coltitle">📒 쌓인 영어 학습 모음</h2>
-        <p className="muted">매일 1문장씩 모으면 자연스러운 문장 구성으로 이어집니다.</p>
+        <p className="muted">매일 한 문장씩 동화로 익히면 자연스러운 문장 구성으로 이어집니다.</p>
         {[1, 2, 3, 4, 5].map((lv) =>
           byLevel[lv].length ? (
             <div className="levelgroup" key={lv}>
