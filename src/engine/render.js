@@ -203,23 +203,25 @@ function drawCaption(ctx, W, H, story, page) {
   );
 }
 
-export function drawStoryFrame(ctx, W, H, { story, images, tSec }) {
-  const page = pageAt(story, tSec);
-  drawImageLayer(ctx, W, H, images, page);
-  // 가독성용 하단 그라데이션 (투명 자막이 잘 보이도록 살짝)
+// 자막/리본/점/그라데이션 오버레이 (이미지·영상 공통 사용)
+export function drawOverlay(ctx, W, H, story, page) {
   const g = ctx.createLinearGradient(0, H * 0.58, 0, H);
   g.addColorStop(0, 'rgba(0,0,0,0)');
   g.addColorStop(1, 'rgba(0,0,0,0.32)');
   ctx.fillStyle = g;
   ctx.fillRect(0, H * 0.58, W, H * 0.42);
-  // 상단(리본) 살짝
   const gt = ctx.createLinearGradient(0, 0, 0, H * 0.16);
   gt.addColorStop(0, 'rgba(0,0,0,0.22)');
   gt.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = gt;
   ctx.fillRect(0, 0, W, H * 0.16);
-
   drawTopRibbon(ctx, W, H);
   drawDots(ctx, W, H, story.pages.length, page.index);
   drawCaption(ctx, W, H, story, page);
+}
+
+export function drawStoryFrame(ctx, W, H, { story, images, tSec }) {
+  const page = pageAt(story, tSec);
+  drawImageLayer(ctx, W, H, images, page);
+  drawOverlay(ctx, W, H, story, page);
 }

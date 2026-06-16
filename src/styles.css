@@ -123,6 +123,15 @@ body {
 .pthumb .ph { font-style: normal; font-weight: 800; color: #b3a6d6; }
 .ptext { font-size: 13px; line-height: 1.35; }
 
+/* --- 최상단 제작 방식 분리 --- */
+.modeswitch { display: flex; gap: 10px; margin-bottom: 14px; }
+.modeswitch button { flex: 1; padding: 16px; border: 2px solid var(--line); background: #fff; border-radius: 16px; font-weight: 800; font-size: 16px; cursor: pointer; color: var(--muted); transition: .12s; }
+.modeswitch button small { display: block; font-size: 11px; font-weight: 700; opacity: .8; margin-top: 2px; }
+.modeswitch button.on { background: linear-gradient(135deg, var(--brand), #8a7bff); color: #fff; border-color: transparent; box-shadow: 0 6px 18px rgba(108,92,231,.32); }
+
+.provlabel { min-width: 120px; font-weight: 700; font-size: 13px; }
+.provlabel a { color: var(--brand); text-decoration: none; }
+
 /* --- 토큰 모드 세그먼트 --- */
 .seg { display: flex; gap: 8px; margin: 10px 0; }
 .seg button { flex: 1; padding: 10px; border: 1px solid var(--line); background: #fff; border-radius: 12px; font-weight: 800; cursor: pointer; font-size: 13px; color: var(--muted); }

@@ -105,6 +105,81 @@ function keyContext(sentence, animal, r) {
   return { en: `${A} ${rand(verbs, r)}, "${s}"`, ko: `${animal.ko}가 웃으며 말했어요. "${sentence.ko}"`, vis: 'smiling warmly and talking, expressive happy face, close up' };
 }
 
+// 공통: 랜덤 슬롯/캐릭터 묶음
+function pickContext(sentence, r) {
+  const animal = rand(ANIMALS, r);
+  let friend = rand(ANIMALS, r);
+  while (friend.en === animal.en) friend = rand(ANIMALS, r);
+  const acc = rand(ACCESSORIES, r);
+  const friendAcc = rand(ACCESSORIES, r);
+  const place = rand(PLACES, r);
+  const time = rand(TIMES, r);
+  const object = rand(OBJECTS, r);
+  const action = rand(ACTIONS, r);
+  const why = rand(WHYS, r);
+  const charDesc = `a baby ${animal.en} ${animal.feat}, wearing ${acc.en}`;
+  const friendDesc = `a baby ${friend.en} ${friend.feat}, wearing ${friendAcc.en}`;
+  const key = keyContext(sentence, animal, r);
+  return { animal, friend, place, time, object, action, why, charDesc, friendDesc, key };
+}
+
+function facts(c) {
+  return {
+    who: `${c.animal.emoji} 꼬마 ${c.animal.ko} & ${c.friend.emoji} ${c.friend.ko}`,
+    where: c.place.ko.replace(/에$/, ''),
+    when: c.time.ko,
+    what: c.object.ko,
+    how: c.action.ko.replace(/었어요$|았어요$/, '기'),
+    why: c.why.ko.replace(/니까요$/, '서'),
+  };
+}
+
+// 영상(클립) 버전: 4~6장면 × 5초 = 20~30초
+export function buildVideoStory(sentence, seed = Date.now()) {
+  const r = mulberry32(seed >>> 0);
+  const c = pickContext(sentence, r);
+  const aCap = `The little ${c.animal.en}`;
+  const n = 4 + Math.floor(r() * 3); // 4,5,6
+
+  const opening = {
+    en: `${c.time.en}, a little ${c.animal.en} lived ${c.place.en}.`,
+    ko: `${c.time.ko}, ${c.animal.ko} 한 마리가 ${c.place.ko} 살았어요.`,
+    prompt: `${c.charDesc}, ${c.time.vis}, ${c.place.vis}, full body, walking and looking around`,
+  };
+  const friendPage = {
+    en: `Then a little ${c.friend.en} came along to play.`,
+    ko: `그때 ${c.friend.ko} 한 마리가 놀러 왔어요.`,
+    prompt: `${c.charDesc} meeting ${c.friendDesc}, both waving and bouncing happily, ${c.place.vis}`,
+  };
+  const discovery = {
+    en: `One day, ${aCap.toLowerCase()} found ${c.object.en}.`,
+    ko: `어느 날, ${c.animal.ko}는 ${c.object.ko}을 발견했어요.`,
+    prompt: `${c.charDesc} ${c.object.vis}, eyes sparkling with wonder, ${c.place.vis}`,
+  };
+  const keyPage = { en: c.key.en, ko: c.key.ko, key: true, prompt: `${c.charDesc} with ${c.friendDesc}, ${c.key.vis}, ${c.place.vis}` };
+  const actionPage = {
+    en: `Together, they ${c.action.en}.`,
+    ko: `둘은 함께 ${c.action.ko}`,
+    prompt: `${c.charDesc} and ${c.friendDesc} ${c.action.vis}, ${c.place.vis}, joyful motion`,
+  };
+  const ending = {
+    en: `The End. See you tomorrow! 🌙`, ko: `끝! 내일 또 만나요 🌙`, ending: true, recap: sentence.en,
+    prompt: `${c.charDesc} and ${c.friendDesc} waving goodbye, ${c.time.vis}, cozy heartwarming ending`,
+  };
+
+  const pages = [opening];
+  if (n >= 5) pages.push(friendPage);
+  if (n >= 6) pages.push(discovery);
+  pages.push(keyPage, actionPage, ending);
+
+  for (const p of pages) p.dur = 5; // 클립당 5초
+  return {
+    seed, sentence, pages, duration: pages.length * 5, mode: 'video',
+    style: { charDesc: c.charDesc, friendDesc: c.friendDesc, tail: STYLE_TAIL },
+    facts: facts(c),
+  };
+}
+
 export function buildStory(sentence, seed = Date.now()) {
   const r = mulberry32(seed >>> 0);
 

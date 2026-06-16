@@ -1,16 +1,19 @@
-# 📖 영어 동화 릴스 공장 (English Story Reels Factory)
+# 📖 영어 동화 공장 (English Story Factory)
 
-6~7세용 **영어 문장**을 매번 **랜덤 동화**로 엮어, **AI가 그린 귀여운 3D 동물 캐릭터 이미지**로
-**유튜브 쇼츠 / 인스타 릴스**용 세로 영상(20~40초)을 만들어 주는 웹앱입니다.
+6~7세용 **영어 문장**을 매번 **랜덤 동화**로 엮어 **유튜브 쇼츠 / 인스타 릴스**용 세로 영상을
+만들어 주는 웹앱입니다. 최상단에서 **두 가지 제작 방식**을 고릅니다(영어 레벨링·구성은 동일):
 
-`🎲 랜덤 스토리 생성` → 해당 문장에 맞는 6~8장면짜리 짧은 영어 동화 + 이미지 장수 세팅 →
-`🎬 만들기` → AI 이미지 생성 후 슬라이드쇼 릴스로 녹화 → 다운로드.
+- **🤗 허깅페이스 기반 동화 제작 (사진)** — AI가 그린 귀여운 3D 동물 이미지 6~8장을
+  슬라이드쇼 릴스(20~40초)로. 이미지 = Hugging Face FLUX.1-schnell.
+- **🎬 영상 기반 동화 제작 (클립)** — 5초짜리 클립 4~6개(20~30초)를 이어붙여 릴스로.
+  영상 = **Kling AI → Google Veo 3.1 → zsky AI** 순서로 시도(앞에서 사용량이 차면 다음으로).
 
+`🎲 랜덤 스토리 생성`(누가/어디서/언제/무엇을/어떻게/왜) → `🎬 만들기` → 다운로드.
 매일 한 문장씩 만들면 커리큘럼(레벨 1~5, 100문장) 순서대로 진도가 쌓여
 **“그럴듯한 문장 구성이 가능한 영어 학습 모음”** 이 완성됩니다.
 
-> 💡 **무료로 동작합니다.** 이미지는 Hugging Face 무료 추론(FLUX.1-schnell)을 사용합니다.
-> 토큰만 한 번 넣으면 됩니다(아래 참고). 음성 등 유료 업그레이드 항목은 따로 표시해 두었습니다.
+> 💡 **무료 지향.** 사진(Hugging Face)은 무료로 동작합니다. 영상 3종은 API 키가 필요하며
+> 현재 어댑터는 키 연동 대기 상태입니다(아래 “영상 제공자 연동” 참고).
 
 ---
 
@@ -32,40 +35,56 @@ npm run preview  # 빌드 결과 미리보기
 
 ---
 
-## 🔑 Hugging Face 토큰 (이미지 생성에 필요 · 무료)
+## 🔑 토큰 관리 (.env + GitHub Actions Secrets · 방법 2)
 
-이미지는 Hugging Face 무료 추론 API(FLUX.1-schnell)로 그립니다. **토큰이 있어야 동작**합니다.
-토큰은 <https://huggingface.co/settings/tokens> → **New token** → 권한 **Read** 로 만듭니다.
+토큰은 **코드에 넣지 않고** 환경변수로 관리합니다. 앱 상단 **🔑 토큰** 버튼에서 **택1**:
 
-앱 상단 **🔑 HF** 버튼을 누르면 **두 가지 중 택1** 할 수 있습니다:
+### 🆓 공용 토큰 (운영자가 Secrets로 관리)
+- **로컬 개발**: `.env.example` 을 복사해 `.env.development.local` 을 만들고 값을 채웁니다.
+  (이 파일은 `.gitignore(*.local)`로 저장소·**빌드(docs/)에 포함되지 않습니다.**)
+- **배포(공개)**: GitHub → **Settings → Secrets and variables → Actions** 에 아래 이름으로 등록.
+  워크플로([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml))가 빌드 시 `VITE_*` 로 주입합니다.
 
-### ① 🆓 무료 공용 토큰 사용 (사이트 운영자가 넣어둔 것)
-- 운영자가 **공용 토큰을 한 곳에 넣어두면**, 방문자는 토큰 없이 바로 사용할 수 있습니다.
-- 운영자가 넣는 곳(= 토큰 문서): **[`src/config/userToken.js`](src/config/userToken.js)**
-  ```js
-  export const PUBLIC_HF_TOKEN = 'hf_xxxxxxxx'; // ← 여기에 공용 토큰
-  ```
-  값을 넣고 `npm run build` 후 `git push` 하면 배포 사이트의 “무료 공용 토큰” 옵션이 활성화됩니다.
-- ⚠️ 이 값은 **공개 빌드(docs/)에 포함되어 노출**됩니다. **언제든 폐기/재발급 가능한 토큰**만 넣으세요.
-  사용량 한도가 빨리 닳을 수 있습니다. (비워두면 이 옵션은 비활성화됩니다.)
+  | 용도 | Actions Secret 이름 | 주입되는 env |
+  |---|---|---|
+  | 사진 · Hugging Face | `HUG_FACE_API_KEY` | `VITE_HF_TOKEN` |
+  | 영상 · Kling AI | `KLING_API_KEY` | `VITE_KLING_TOKEN` |
+  | 영상 · Google Veo 3.1 | `VEO_API_KEY` | `VITE_VEO_TOKEN` |
+  | 영상 · zsky AI | `ZSKY_API_KEY` | `VITE_ZSKY_TOKEN` |
 
-### ② 🔑 내 토큰 넣기
-- 방문자가 자신의 토큰을 입력란에 붙여넣습니다. **그 브라우저에만**(localStorage) 저장되며
-  코드/저장소/빌드에는 포함되지 않습니다.
+  그리고 **Settings → Pages → Source = “GitHub Actions”** 로 바꾸면 Secrets가 적용된 빌드가 배포됩니다.
 
-> 로컬 개발(`npm run dev`)에서는 `.env.development.local` 의 `VITE_HF_TOKEN` 값을 자동 폴백으로 씁니다.
-> 이 파일은 `.gitignore(*.local)`로 저장소·**production 빌드(docs/)에 포함되지 않습니다.**
+> ⚠️ **정직한 한계**: 이 앱은 정적(클라이언트) 사이트라, 주입된 공용 토큰은 **배포된 JS 번들**에
+> 포함되어 사이트 방문자에게는 보일 수 있습니다(저장소 소스에는 없음). 외부에 절대 안 보이게 하려면
+> 작은 **서버리스 프록시**가 필요합니다. 공용 토큰은 **언제든 폐기/재발급 가능한 것**만 쓰세요.
 
-### 📊 사용량 표시
-화면 맨 아래 **“🤗 Hugging Face 사용량”** 패널에서 **토큰 유효 여부**와, 응답에 사용량 헤더가 있으면
-**남은 횟수 / 한도 / 초기화 시각(한국시간, 약 N시간 후)** 을 보여줍니다.
-정확한 잔여 크레딧은 <https://huggingface.co/settings/billing> 에서도 확인할 수 있습니다.
+### 🔑 내 토큰 넣기
+- 방문자가 각 제공자 토큰을 직접 입력 → **그 브라우저에만**(localStorage) 저장. 빌드/저장소 무관.
+- 사진 모드 = HF 1개, 영상 모드 = Kling/Veo/zsky 3개 입력란으로 자동 전환됩니다.
 
-### 🛡️ 이미지 안전장치
-[`src/engine/imagegen.js`](src/engine/imagegen.js) 에 **네거티브 프롬프트**와 품질 지시문을 넣어
-성인/폭력/기괴/비교육적 이미지와 해부학·물리 오류(예: 리본을 입에 무는 등)를 줄였습니다.
-액세서리는 [`src/engine/story.js`](src/engine/story.js) 에서 **착용 위치까지 명시**합니다.
-(생성형 모델 특성상 100% 보장은 아니므로, 업로드 전 확인을 권장합니다.)
+### 📊 사용량 표시 (화면 맨 아래)
+- 사진(HF): **토큰 유효 여부**(whoami) + 응답 헤더가 있으면 **남은 횟수 / 한도 / 초기화 시각
+  (한국시간, 약 N시간 후)**. 정확한 크레딧: <https://huggingface.co/settings/billing>
+- 영상: **Kling → Veo → zsky** 설정 여부와 시도 순서를 표시.
+
+### 🛡️ 이미지/영상 안전장치
+[`src/engine/imagegen.js`](src/engine/imagegen.js)·[`src/engine/videoProviders.js`](src/engine/videoProviders.js)
+에 **네거티브 프롬프트**와 품질 지시문을 넣어 성인/폭력/기괴/비교육적 결과와 해부학·물리 오류
+(예: 리본을 입에 무는 등)를 줄였습니다. 액세서리는 [`src/engine/story.js`](src/engine/story.js)
+에서 **착용 위치까지 명시**합니다. (생성형 특성상 100% 보장은 아니므로 업로드 전 확인 권장.)
+
+## 🎬 영상 제공자 연동 (Kling / Veo 3.1 / zsky)
+
+[`src/engine/videoProviders.js`](src/engine/videoProviders.js) 에 어댑터 골격이 있고,
+실제 호출부는 **주석/미구현 상태**입니다. 이유:
+- 세 API는 **서버사이드 호출 + 비동기 작업(수 분 폴링) + 브라우저 CORS 미허용 + 유료/크레딧** 이라
+  정적 사이트(GitHub Pages)에서 브라우저가 직접 호출하기 어렵습니다.
+- 따라서 보통 **작은 서버리스 프록시**(Vercel/Netlify/Cloudflare Functions)를 두고, 거기서 키로 호출 →
+  폴링 → 완성된 영상 URL을 프런트로 돌려주는 구조가 필요합니다.
+
+각 어댑터의 `TODO` 주석을 채우고 키(또는 위 Secrets)를 넣으면, **Kling → Veo → zsky** 순서로 시도하고
+한 곳이 사용량 초과면 다음으로 폴백, 세 곳 모두 차면 종료됩니다. 클립이 반환되면
+[`src/engine/clipFactory.js`](src/engine/clipFactory.js)가 자막·음악과 함께 릴스로 이어붙입니다.
 
 ---
 
@@ -120,13 +139,18 @@ npm run preview  # 빌드 결과 미리보기
 
 ## 🌐 GitHub Pages 호스팅
 
-순수 정적 사이트라 서버 없이 호스팅됩니다. 빌드 결과가 **`docs/`** 로 나옵니다.
+순수 정적 사이트라 서버 없이 호스팅됩니다. 빌드 결과는 **`docs/`** 로 나옵니다. 두 가지 방법:
 
-1. `npm run build` → `git add -A` → `git commit -m "build"` → `git push`
-2. GitHub 저장소 **Settings → Pages**
-3. **Source** = `Deploy from a branch`, **Branch** = `main` / 폴더 = **`/docs`** → **Save**
-4. 1~2분 뒤 `https://zeropepsikp.github.io/raelstudy/` 접속
-5. 접속 후 **🔑 HF 버튼**으로 토큰을 한 번 입력하면 이미지 생성이 동작합니다.
+### 방법 A — GitHub Actions 배포 (공용 토큰/Secrets 사용 · 권장)
+1. **Settings → Secrets and variables → Actions** 에 토큰 등록(`HUG_FACE_API_KEY` 등, 위 표 참고)
+2. **Settings → Pages → Source = “GitHub Actions”**
+3. `git push` 하면 [`deploy.yml`](.github/workflows/deploy.yml) 가 Secrets를 주입해 빌드·배포합니다.
+4. 1~2분 뒤 `https://zeropepsikp.github.io/raelstudy/` 접속 → 공용 토큰이 적용된 상태로 동작.
+
+### 방법 B — 브랜치 배포 (공용 토큰 없이, 방문자가 본인 토큰 입력)
+1. `npm run build` → `git add -A` → `git commit` → `git push`
+2. **Settings → Pages → Source = “Deploy from a branch”**, `main` / `/docs`
+3. 접속 후 **🔑 토큰** 버튼에서 “내 토큰”을 입력하면 동작.
 
 > `vite.config.js` 의 `base: './'` 로 프로젝트 페이지 경로에서도 깨지지 않습니다.
 

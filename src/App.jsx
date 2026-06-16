@@ -2,14 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ART_STYLES, MUSIC_MOODS, DEFAULTS, byId } from './data/concepts.js';
 import { CURRICULUM, LEVEL_TITLES, COUNT_PER_LEVEL, TOTAL_COUNT, getById } from './data/curriculum.js';
 import { backend, usingFirebase, loadProgress, nextSentence, markDone, undoDone } from './firebase/store.js';
-import { buildStory } from './engine/story.js';
-import {
-  generateStoryImages, hasToken, getMyToken, setMyToken,
-  getTokenMode, setTokenMode, hasPublicToken, checkToken, onUsage, getLastUsage,
-} from './engine/imagegen.js';
+import { buildStory, buildVideoStory } from './engine/story.js';
+import { generateStoryImages, checkToken, onUsage, getLastUsage } from './engine/imagegen.js';
+import { generateStoryClips } from './engine/videoProviders.js';
 import { generateStoryVideo, playStoryPreview, drawStoryStill } from './engine/videoFactory.js';
+import { generateClipReel } from './engine/clipFactory.js';
+import {
+  PROVIDER_INFO, MODE_PROVIDERS, getMode, setMode, getMyToken, setMyToken, hasToken, hasPublic,
+} from './engine/tokens.js';
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
+const fmtKST = (d) =>
+  new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -17,6 +21,7 @@ export default function App() {
   const [options, setOptions] = useState(DEFAULTS);
   const [selectedId, setSelectedId] = useState(null);
   const [tab, setTab] = useState('make');
+  const [topMode, setTopMode] = useState(() => { try { return localStorage.getItem('studio_mode') || 'image'; } catch { return 'image'; } });
 
   const [story, setStory] = useState(null);
   const [images, setImages] = useState([]);
@@ -26,11 +31,11 @@ export default function App() {
   const [status, setStatus] = useState('');
   const [result, setResult] = useState(null);
 
-  // 토큰/사용량
   const [showToken, setShowToken] = useState(false);
-  const [tokenMode, setTokenModeState] = useState(getTokenMode());
-  const [myTokenField, setMyTokenField] = useState('');
-  const [tokenStatus, setTokenStatus] = useState(null); // null | 'checking' | {ok,...}
+  const [tokenMode, setTokenModeState] = useState(getMode());
+  const [tokenFields, setTokenFields] = useState({});
+  const [tokenTick, setTokenTick] = useState(0);
+  const [hfStatus, setHfStatus] = useState(null);
   const [usage, setUsage] = useState(getLastUsage());
 
   const canvasRef = useRef(null);
@@ -38,6 +43,7 @@ export default function App() {
 
   const setOpt = (k, v) => setOptions((o) => ({ ...o, [k]: v }));
   const generating = phase === 'generatingImages' || phase === 'recording';
+  const providers = MODE_PROVIDERS[topMode];
 
   const next = useMemo(() => nextSentence(progress), [progress]);
   const sentence = useMemo(() => getById(selectedId) || next.sentence || CURRICULUM[0], [selectedId, next.sentence]);
@@ -50,82 +56,95 @@ export default function App() {
       setProgress(await loadProgress(u.uid));
     })();
   }, []);
-
   useEffect(() => onUsage(setUsage), []);
 
-  async function recheckToken() {
-    setTokenStatus('checking');
-    setTokenStatus(await checkToken());
-  }
-  useEffect(() => { recheckToken(); /* eslint-disable-next-line */ }, [tokenMode]);
+  async function recheckHf() { setHfStatus('checking'); setHfStatus(await checkToken()); }
+  useEffect(() => { recheckHf(); /* eslint-disable-next-line */ }, [tokenMode, tokenTick, topMode]);
 
   useEffect(() => {
     if (!canvasRef.current || previewing || generating) return;
     if (story) drawStoryStill({ canvas: canvasRef.current, story, images });
   }, [story, images, previewing, generating]);
 
-  useEffect(() => {
-    setStory(null); setImages([]); setResult(null); setPhase('idle');
-  }, [selectedId]);
-
-  function chooseMode(m) {
-    setTokenMode(m);
-    setTokenModeState(m);
+  function resetStory() {
+    stopPreviewRef.current?.();
+    setPreviewing(false);
+    setStory(null); setImages([]); setResult(null); setPhase('idle'); setStatus('');
   }
-  function saveMyToken() {
-    setMyToken(myTokenField);
-    setMyTokenField('');
-    if (tokenMode !== 'mine') { setTokenMode('mine'); setTokenModeState('mine'); }
-    else recheckToken();
-    setStatus(getMyToken() ? '✅ 내 토큰 저장됨.' : '토큰이 비워졌습니다.');
+  useEffect(() => { resetStory(); /* eslint-disable-next-line */ }, [selectedId, topMode]);
+
+  function switchMode(m) {
+    setTopMode(m);
+    try { localStorage.setItem('studio_mode', m); } catch { /* ignore */ }
+  }
+
+  function chooseTokenMode(m) { setMode(m); setTokenModeState(m); setTokenTick((t) => t + 1); }
+  function saveProvToken(p) {
+    setMyToken(p, tokenFields[p] || '');
+    setTokenFields((f) => ({ ...f, [p]: '' }));
+    if (getMode() !== 'mine') { setMode('mine'); setTokenModeState('mine'); }
+    setTokenTick((t) => t + 1);
+    setStatus(`✅ ${PROVIDER_INFO[p].label} 토큰 저장됨.`);
   }
 
   function rollStory() {
     stopPreviewRef.current?.();
     setPreviewing(false);
-    const s = buildStory(sentence, Date.now());
+    const s = topMode === 'image' ? buildStory(sentence, Date.now()) : buildVideoStory(sentence, Date.now());
     setStory(s);
     setImages(new Array(s.pages.length).fill(null));
     setResult(null);
     setPhase('storyReady');
-    setStatus('이야기가 준비됐어요! 🎬 만들기를 누르면 이미지를 그려서 영상으로 만듭니다.');
+    setStatus(topMode === 'image'
+      ? '이야기가 준비됐어요! 🎬 만들기를 누르면 이미지를 그려 영상으로 만듭니다.'
+      : '이야기가 준비됐어요! 🎬 만들기를 누르면 Kling→Veo→zsky 순으로 클립을 만들어 이어붙입니다.');
   }
 
   async function handleMake() {
     if (!story || generating) return;
-    if (!hasToken()) { setShowToken(true); setStatus('🔑 먼저 토큰을 설정해 주세요 (무료 공용 또는 내 토큰).'); return; }
+    const anyToken = providers.some((p) => hasToken(p));
+    if (!anyToken) { setShowToken(true); setStatus('🔑 먼저 토큰을 설정해 주세요.'); return; }
     stopPreviewRef.current?.();
     setPreviewing(false);
-    setResult(null);
-    setPct(0);
-    setPhase('generatingImages');
-    const n = story.pages.length;
+    setResult(null); setPct(0);
+
     try {
-      const imgs = await generateStoryImages(story, artSuffix, {
-        onProgress: (i, total) => { setStatus(`🖼️ 귀여운 이미지 그리는 중... ${Math.min(i + 1, total)}/${total}`); setPct((i / total) * 0.7); },
-        onImage: (i, img) => setImages((prev) => { const a = [...prev]; a[i] = img; return a; }),
-      });
-      setImages(imgs);
-      setPhase('recording');
-      const res = await generateStoryVideo({
-        canvas: canvasRef.current, story, images: imgs, music: options.music,
-        onProgress: (p) => setPct(0.7 + p * 0.3), onStatus: setStatus,
-      });
-      setResult({ ...res, sentence });
-      const updated = await markDone(user.uid, sentence, { ext: res.ext, kind: 'story' });
-      setProgress(updated);
-      setPhase('done');
-      setStatus('✅ 완성! 아래에서 미리보고 다운로드하세요.');
-      recheckToken();
+      if (topMode === 'image') {
+        setPhase('generatingImages');
+        const n = story.pages.length;
+        const imgs = await generateStoryImages(story, artSuffix, {
+          onProgress: (i, total) => { setStatus(`🖼️ 귀여운 이미지 그리는 중... ${Math.min(i + 1, total)}/${total}`); setPct((i / total) * 0.7); },
+          onImage: (i, img) => setImages((prev) => { const a = [...prev]; a[i] = img; return a; }),
+        });
+        setImages(imgs);
+        setPhase('recording');
+        const res = await generateStoryVideo({ canvas: canvasRef.current, story, images: imgs, music: options.music, onProgress: (p) => setPct(0.7 + p * 0.3), onStatus: setStatus });
+        finishResult(res);
+      } else {
+        setPhase('generatingImages');
+        const clips = await generateStoryClips(story, artSuffix, {
+          onProgress: (i, total) => setPct((i / total) * 0.7),
+          onTry: (i, p) => setStatus(`🎬 ${i + 1}번째 장면 — ${PROVIDER_INFO[p].label} 시도 중...`),
+        });
+        setPhase('recording');
+        const res = await generateClipReel({ canvas: canvasRef.current, story, clips, music: options.music, onProgress: (p) => setPct(0.7 + p * 0.3), onStatus: setStatus });
+        finishResult(res);
+      }
     } catch (e) {
       console.error(e);
-      if (e.code === 'NO_TOKEN' || e.code === 'BAD_TOKEN') {
-        setShowToken(true);
-        setStatus(e.code === 'BAD_TOKEN' ? '⚠️ 토큰이 올바르지 않아요. 다시 확인해 주세요.' : '🔑 토큰을 설정해 주세요.');
-        recheckToken();
-      } else setStatus('⚠️ 오류: ' + (e?.message || e));
+      if (e.code === 'ALL_FAILED') setStatus('⛔ ' + e.message);
+      else if (e.code === 'NO_TOKEN' || e.code === 'BAD_TOKEN') { setShowToken(true); setStatus(e.code === 'BAD_TOKEN' ? '⚠️ 토큰이 올바르지 않아요.' : '🔑 토큰을 설정해 주세요.'); }
+      else setStatus('⚠️ 오류: ' + (e?.message || e));
       setPhase('storyReady');
+      recheckHf();
     }
+  }
+  async function finishResult(res) {
+    setResult({ ...res, sentence });
+    setProgress(await markDone(user.uid, sentence, { ext: res.ext, kind: topMode }));
+    setPhase('done');
+    setStatus('✅ 완성! 아래에서 미리보고 다운로드하세요.');
+    recheckHf();
   }
 
   function handlePreview() {
@@ -133,70 +152,63 @@ export default function App() {
     if (!story) return;
     setResult(null);
     setPreviewing(true);
-    stopPreviewRef.current = playStoryPreview({
-      canvas: canvasRef.current, story, images, narration: options.narration, onDone: () => setPreviewing(false),
-    });
+    stopPreviewRef.current = playStoryPreview({ canvas: canvasRef.current, story, images, narration: options.narration, onDone: () => setPreviewing(false) });
   }
 
   async function handleUndo(id) { setProgress(await undoDone(user.uid, id)); }
-
   async function changeProfile() {
     const name = window.prompt('프로필 이름 (기기 안에서 진도를 구분)', user?.name || '게스트');
     if (name == null) return;
     await backend.setProfile(name);
     const u = await backend.signIn();
-    setUser(u);
-    setProgress(await loadProgress(u.uid));
+    setUser(u); setProgress(await loadProgress(u.uid));
   }
 
   const done = progress.completed || {};
   const completedCount = Object.keys(done).length;
-  const fileName = result ? `english_story_${result.sentence.id}_${todayStr()}.${result.ext}` : '';
-  const imagesReady = images.length > 0 && images.every((x) => x !== null) && phase !== 'generatingImages';
-  const tokenOk = tokenStatus && tokenStatus !== 'checking' && tokenStatus.ok;
+  const fileName = result ? `english_${topMode === 'video' ? 'video' : 'story'}_${result.sentence.id}_${todayStr()}.${result.ext}` : '';
+  const providerConfigured = (p) => { void tokenTick; return hasToken(p); };
+  const activeTokenOk = topMode === 'image' ? !!(hfStatus && hfStatus !== 'checking' && hfStatus.ok) : providers.some(providerConfigured);
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">📖 영어 동화 릴스 공장 <span className="muted">English Story Reels</span></div>
+        <div className="brand">📖 영어 동화 공장 <span className="muted">English Story Factory</span></div>
         <div className="userbox">
           <span className="badge">{usingFirebase ? '☁️ Firebase' : '💾 로컬'}</span>
-          <button className={tokenOk ? 'link ok' : 'link warn'} onClick={() => setShowToken((s) => !s)}>
-            🔑 HF {tokenOk ? '연결됨' : '설정'}
-          </button>
+          <button className={activeTokenOk ? 'link ok' : 'link warn'} onClick={() => setShowToken((s) => !s)}>🔑 토큰 {activeTokenOk ? '연결됨' : '설정'}</button>
           <button className="link" onClick={changeProfile}>👤 {user?.name || '...'}</button>
         </div>
       </header>
 
+      {/* 최상단: 제작 방식 분리 */}
+      <div className="modeswitch">
+        <button className={topMode === 'image' ? 'on' : ''} onClick={() => switchMode('image')}>🤗 허깅페이스 기반 동화 제작 <small>사진</small></button>
+        <button className={topMode === 'video' ? 'on' : ''} onClick={() => switchMode('video')}>🎬 영상 기반 동화 제작 <small>클립</small></button>
+      </div>
+
       {showToken && (
         <div className="tokenbox">
-          <b>🔑 Hugging Face 토큰 (이미지 생성용)</b>
+          <b>🔑 토큰 — {topMode === 'image' ? '사진(Hugging Face)' : '영상(Kling → Veo → zsky)'}</b>
           <div className="seg">
-            <button className={tokenMode === 'public' ? 'on' : ''} disabled={!hasPublicToken()} onClick={() => chooseMode('public')}>
-              🆓 무료 공용 토큰 사용
-            </button>
-            <button className={tokenMode === 'mine' ? 'on' : ''} onClick={() => chooseMode('mine')}>
-              🔑 내 토큰 넣기
-            </button>
+            <button className={tokenMode === 'public' ? 'on' : ''} onClick={() => chooseTokenMode('public')}>🆓 공용 토큰 (운영자 · Secrets)</button>
+            <button className={tokenMode === 'mine' ? 'on' : ''} onClick={() => chooseTokenMode('mine')}>🔑 내 토큰 넣기</button>
           </div>
-          {tokenMode === 'public' && (
+          {tokenMode === 'public' ? (
             <p className="small muted">
-              {hasPublicToken()
-                ? '관리자가 넣어둔 무료 공용 토큰을 사용합니다. 사용량 한도가 빠르게 닳을 수 있어요.'
-                : '아직 공용 토큰이 설정되지 않았습니다. 관리자가 src/config/userToken.js 에 토큰을 넣으면 활성화됩니다. 그 전까지는 “내 토큰 넣기”를 사용하세요.'}
+              공용 토큰은 GitHub Actions Secrets({providers.map((p) => PROVIDER_INFO[p].secret).join(', ')})로 빌드 시 주입됩니다.
+              {providers.every((p) => !hasPublic(p)) ? ' (현재 이 모드의 공용 토큰이 비어 있어 “내 토큰”을 쓰세요.)' : ''}
             </p>
-          )}
-          {tokenMode === 'mine' && (
+          ) : (
             <>
-              <p className="small muted">
-                <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">huggingface.co/settings/tokens</a>
-                에서 <b>Read</b> 토큰 발급 후 붙여넣으세요. 이 브라우저에만 저장되며 저장소/빌드에는 올라가지 않습니다.
-              </p>
-              <div className="tokenrow">
-                <input className="select" type="password" placeholder={getMyToken() ? '저장됨 — 교체하려면 다시 입력' : 'hf_...'}
-                  value={myTokenField} onChange={(e) => setMyTokenField(e.target.value)} />
-                <button className="btn primary" onClick={saveMyToken}>저장</button>
-              </div>
+              <p className="small muted">각 제공자 콘솔에서 발급한 토큰을 넣으세요. 이 브라우저에만 저장됩니다.</p>
+              {providers.map((p) => (
+                <div className="tokenrow" key={p}>
+                  <span className="provlabel">{PROVIDER_INFO[p].label}{PROVIDER_INFO[p].console && <> <a href={PROVIDER_INFO[p].console} target="_blank" rel="noreferrer">↗</a></>}</span>
+                  <input className="select" type="password" placeholder={getMyToken(p) ? '저장됨 — 교체하려면 입력' : '토큰 입력'} value={tokenFields[p] || ''} onChange={(e) => setTokenFields((f) => ({ ...f, [p]: e.target.value }))} />
+                  <button className="btn primary" onClick={() => saveProvToken(p)}>저장</button>
+                </div>
+              ))}
             </>
           )}
         </div>
@@ -204,9 +216,7 @@ export default function App() {
 
       <nav className="tabs">
         <button className={tab === 'make' ? 'tab on' : 'tab'} onClick={() => setTab('make')}>🎬 만들기</button>
-        <button className={tab === 'collection' ? 'tab on' : 'tab'} onClick={() => setTab('collection')}>
-          📒 학습 모음 ({completedCount}/{TOTAL_COUNT})
-        </button>
+        <button className={tab === 'collection' ? 'tab on' : 'tab'} onClick={() => setTab('collection')}>📒 학습 모음 ({completedCount}/{TOTAL_COUNT})</button>
       </nav>
 
       {tab === 'make' ? (
@@ -217,8 +227,7 @@ export default function App() {
               <p className="reco-msg">{next.message}</p>
               <div className="levelbars">
                 {[1, 2, 3, 4, 5].map((lv) => {
-                  const total = COUNT_PER_LEVEL[lv];
-                  const d = next.perLevelDone[lv] || 0;
+                  const total = COUNT_PER_LEVEL[lv]; const d = next.perLevelDone[lv] || 0;
                   return (
                     <div className="levelbar" key={lv}>
                       <span className="lv">L{lv}</span>
@@ -228,11 +237,7 @@ export default function App() {
                   );
                 })}
               </div>
-              {next.sentence && (
-                <button className="btn ghost full" onClick={() => setSelectedId(next.sentence.id)}>
-                  👉 추천 문장으로 (오늘은 여기부터!)
-                </button>
-              )}
+              {next.sentence && <button className="btn ghost full" onClick={() => setSelectedId(next.sentence.id)}>👉 추천 문장으로 (오늘은 여기부터!)</button>}
             </div>
 
             <Field label="① 오늘의 영어 문장">
@@ -248,12 +253,10 @@ export default function App() {
               <div className="picked"><b>{sentence.en}</b><span className="muted"> · {sentence.ko}</span></div>
             </Field>
 
-            <Field label="② 그림 스타일">
+            <Field label={topMode === 'image' ? '② 그림 스타일' : '② 영상 스타일'}>
               <Chips items={ART_STYLES} value={options.artStyle} onPick={(v) => setOpt('artStyle', v)} />
             </Field>
-            <Field label="③ 배경 음악">
-              <Chips items={MUSIC_MOODS} value={options.music} onPick={(v) => setOpt('music', v)} />
-            </Field>
+            <Field label="③ 배경 음악"><Chips items={MUSIC_MOODS} value={options.music} onPick={(v) => setOpt('music', v)} /></Field>
             <label className="switch">
               <input type="checkbox" checked={options.narration} onChange={(e) => setOpt('narration', e.target.checked)} />
               미리보기에서 귀여운 영어 음성 듣기 (브라우저 내장 · 무료)
@@ -267,7 +270,7 @@ export default function App() {
                   <span>🧸 {story.facts.who}</span><span>📍 {story.facts.where}</span>
                   <span>🕐 {story.facts.when}</span><span>🎁 {story.facts.what}</span>
                 </div>
-                <div className="storymeta">📄 {story.pages.length}장면 · ⏱️ 약 {Math.round(story.duration)}초</div>
+                <div className="storymeta">{topMode === 'video' ? '🎬' : '📄'} {story.pages.length}{topMode === 'video' ? '클립' : '장면'} · ⏱️ 약 {Math.round(story.duration)}초</div>
                 <ol className="pagelist">
                   {story.pages.map((p, i) => (
                     <li key={i} className={p.key ? 'key' : ''}>
@@ -287,17 +290,11 @@ export default function App() {
               {(previewing || generating) && <div className="progress"><i style={{ width: `${pct * 100}%` }} /></div>}
             </div>
             <div className="controls">
-              <button className="btn" onClick={handlePreview} disabled={!story || generating || !imagesReady}>
-                {previewing ? '⏹ 정지' : '▶ 미리보기'}
-              </button>
+              <button className="btn" onClick={handlePreview} disabled={!story || generating}>{previewing ? '⏹ 정지' : '▶ 미리보기'}</button>
               <button className="btn primary" onClick={handleMake} disabled={!story || generating}>
-                {phase === 'generatingImages' ? `🖼️ ${Math.round(pct * 100)}%`
-                  : phase === 'recording' ? `🎬 ${Math.round(pct * 100)}%` : '🎬 만들기'}
+                {phase === 'generatingImages' ? `${topMode === 'video' ? '🎬' : '🖼️'} ${Math.round(pct * 100)}%` : phase === 'recording' ? `🎬 ${Math.round(pct * 100)}%` : '🎬 만들기'}
               </button>
             </div>
-            {!imagesReady && story && phase === 'storyReady' && (
-              <p className="hint">미리보기는 ‘만들기’로 이미지를 만든 뒤 가능합니다.</p>
-            )}
             {status && <p className="status">{status}</p>}
 
             {result && (
@@ -309,8 +306,7 @@ export default function App() {
                   <span>용량 <b>{result.sizeMB.toFixed(1)}MB</b></span>
                 </div>
                 <a className="btn primary full" href={result.url} download={fileName}>⬇️ 다운로드 ({fileName})</a>
-                <p className="hint">세로 1080×1920 · 유튜브 쇼츠 & 인스타 릴스용.
-                  {result.ext === 'webm' && ' (이 브라우저는 WebM 저장 — 릴스용 MP4는 README 변환 안내 참고)'}</p>
+                <p className="hint">세로 1080×1920 · 유튜브 쇼츠 & 인스타 릴스용.{result.ext === 'webm' && ' (이 브라우저는 WebM 저장 — MP4 변환은 README 참고)'}</p>
               </div>
             )}
           </section>
@@ -319,38 +315,43 @@ export default function App() {
         <Collection progress={progress} onUndo={handleUndo} />
       )}
 
-      <UsagePanel status={tokenStatus} usage={usage} mode={tokenMode} onRefresh={recheckToken} />
+      <UsagePanel topMode={topMode} hfStatus={hfStatus} usage={usage} tokenMode={tokenMode} providerConfigured={providerConfigured} onRefresh={recheckHf} />
 
-      <footer className="foot">
-        무료 모드 · 이미지=Hugging Face FLUX.1-schnell · 토큰/사용량/업그레이드는 <code>README.md</code> 참고
-      </footer>
+      <footer className="foot">무료 모드 · 사진=Hugging Face / 영상=Kling·Veo·zsky · 토큰=Actions Secrets · 자세한 건 <code>README.md</code></footer>
     </div>
   );
 }
 
-function Field({ label, children }) {
-  return <div className="field"><div className="field-label">{label}</div>{children}</div>;
-}
+function Field({ label, children }) { return <div className="field"><div className="field-label">{label}</div>{children}</div>; }
 function Chips({ items, value, onPick }) {
-  return (
-    <div className="chips">
-      {items.map((it) => (
-        <button key={it.id} className={value === it.id ? 'chip on' : 'chip'} onClick={() => onPick(it.id)}>{it.label}</button>
-      ))}
-    </div>
-  );
+  return <div className="chips">{items.map((it) => <button key={it.id} className={value === it.id ? 'chip on' : 'chip'} onClick={() => onPick(it.id)}>{it.label}</button>)}</div>;
 }
 
-const fmtKST = (d) =>
-  new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
-
-function UsagePanel({ status, usage, mode, onRefresh }) {
+function UsagePanel({ topMode, hfStatus, usage, tokenMode, providerConfigured, onRefresh }) {
+  if (topMode === 'video') {
+    const order = MODE_PROVIDERS.video;
+    return (
+      <div className="usage">
+        <div className="usage-row">
+          <span className="ul">🎬 영상 제공자 (좌→우 순서로 시도)</span>
+          <span className="muted">· 모드: {tokenMode === 'public' ? '공용(Secrets)' : '내 토큰'}</span>
+        </div>
+        <div className="usage-row">
+          {order.map((p, i) => (
+            <span key={p}>{i > 0 ? ' → ' : ''}{PROVIDER_INFO[p].label} {providerConfigured(p) ? '✅' : '⬜'}</span>
+          ))}
+        </div>
+        <div className="usage-row"><span className="muted small">설정된 제공자부터 시도하고, 사용량이 차면 다음으로 넘어갑니다. 세 곳 모두 차면 종료됩니다. (영상 어댑터는 키 연동 대기 — README “영상 제공자 연동” 참고)</span></div>
+      </div>
+    );
+  }
+  // image: HF
   let statusEl;
-  if (status === 'checking' || status == null) statusEl = <span className="muted">확인 중…</span>;
-  else if (status.ok) statusEl = <span className="ok">토큰 유효 ✅ {status.name ? `(${status.name})` : ''}</span>;
-  else if (status.reason === 'invalid') statusEl = <span className="warn">토큰 무효 ❌ (재발급 필요)</span>;
-  else if (status.reason === 'no_token') statusEl = <span className="warn">토큰 없음 ⚠️ (🔑 설정)</span>;
-  else statusEl = <span className="warn">확인 실패 ({status.reason})</span>;
+  if (hfStatus === 'checking' || hfStatus == null) statusEl = <span className="muted">확인 중…</span>;
+  else if (hfStatus.ok) statusEl = <span className="ok">토큰 유효 ✅ {hfStatus.name ? `(${hfStatus.name})` : ''}</span>;
+  else if (hfStatus.reason === 'invalid') statusEl = <span className="warn">토큰 무효 ❌ (재발급 필요)</span>;
+  else if (hfStatus.reason === 'no_token') statusEl = <span className="warn">토큰 없음 ⚠️</span>;
+  else statusEl = <span className="warn">확인 실패 ({hfStatus.reason})</span>;
 
   let usageEl;
   if (usage?.hasData) {
@@ -359,31 +360,18 @@ function UsagePanel({ status, usage, mode, onRefresh }) {
     let resetEl = null;
     if (reset) {
       const ms = reset.getTime() - Date.now();
-      const h = Math.max(0, Math.floor(ms / 3600000));
-      const m = Math.max(0, Math.round((ms % 3600000) / 60000));
+      const h = Math.max(0, Math.floor(ms / 3600000)); const m = Math.max(0, Math.round((ms % 3600000) / 60000));
       resetEl = <> · 초기화: <b>{fmtKST(reset)}</b> (약 {h}시간 {m}분 후, 한국시간)</>;
     }
-    usageEl = (
-      <span>
-        남은 횟수 <b>{remaining ?? '?'}</b>{limit != null ? ` / ${limit}` : ''}
-        {used != null ? ` (사용 ${used})` : ''}{resetEl}
-      </span>
-    );
+    usageEl = <span>남은 횟수 <b>{remaining ?? '?'}</b>{limit != null ? ` / ${limit}` : ''}{used != null ? ` (사용 ${used})` : ''}{resetEl}</span>;
   } else {
-    usageEl = (
-      <span className="muted small">
-        이미지를 생성하면 남은 사용량이 표시됩니다(HF 제공 시). 정확한 사용량:{' '}
-        <a href="https://huggingface.co/settings/billing" target="_blank" rel="noreferrer">설정 → Billing</a>
-      </span>
-    );
+    usageEl = <span className="muted small">이미지를 생성하면 남은 사용량이 표시됩니다(HF 제공 시). 정확한 사용량: <a href="https://huggingface.co/settings/billing" target="_blank" rel="noreferrer">설정 → Billing</a></span>;
   }
-
   return (
     <div className="usage">
       <div className="usage-row">
-        <span className="ul">🤗 Hugging Face 사용량</span>
-        {statusEl}
-        <span className="muted">· 모드: {mode === 'public' ? '무료 공용' : '내 토큰'}</span>
+        <span className="ul">🤗 Hugging Face 사용량</span>{statusEl}
+        <span className="muted">· 모드: {tokenMode === 'public' ? '공용(Secrets)' : '내 토큰'}</span>
         <button className="link" onClick={onRefresh}>새로고침</button>
       </div>
       <div className="usage-row">{usageEl}</div>
@@ -398,32 +386,27 @@ function Collection({ progress, onUndo }) {
     for (const s of CURRICULUM) if (progress.completed?.[s.id]) m[s.level].push({ ...s, date: progress.completed[s.id].date });
     return m;
   }, [progress]);
-
-  if (history.length === 0) {
-    return <main className="layout single"><div className="empty">아직 만든 동화가 없어요. <b>만들기</b> 탭에서 첫 영어 동화 릴스를 만들어 보세요! 📖</div></main>;
-  }
+  if (history.length === 0) return <main className="layout single"><div className="empty">아직 만든 동화가 없어요. <b>만들기</b> 탭에서 첫 영어 동화를 만들어 보세요! 📖</div></main>;
   return (
     <main className="layout single">
       <div className="panel">
         <h2 className="coltitle">📒 쌓인 영어 학습 모음</h2>
         <p className="muted">매일 한 문장씩 동화로 익히면 자연스러운 문장 구성으로 이어집니다.</p>
-        {[1, 2, 3, 4, 5].map((lv) =>
-          byLevel[lv].length ? (
-            <div className="levelgroup" key={lv}>
-              <h3>{LEVEL_TITLES[lv]} <span className="muted">({byLevel[lv].length}/{COUNT_PER_LEVEL[lv]})</span></h3>
-              <ul className="sentlist">
-                {byLevel[lv].map((s) => (
-                  <li key={s.id}>
-                    <span className="sid">#{s.index}</span>
-                    <span className="sen"><b>{s.en}</b> <span className="muted">— {s.ko}</span></span>
-                    <span className="sdate">{s.date}</span>
-                    <button className="link danger" onClick={() => onUndo(s.id)}>되돌리기</button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null
-        )}
+        {[1, 2, 3, 4, 5].map((lv) => byLevel[lv].length ? (
+          <div className="levelgroup" key={lv}>
+            <h3>{LEVEL_TITLES[lv]} <span className="muted">({byLevel[lv].length}/{COUNT_PER_LEVEL[lv]})</span></h3>
+            <ul className="sentlist">
+              {byLevel[lv].map((s) => (
+                <li key={s.id}>
+                  <span className="sid">#{s.index}</span>
+                  <span className="sen"><b>{s.en}</b> <span className="muted">— {s.ko}</span></span>
+                  <span className="sdate">{s.date}</span>
+                  <button className="link danger" onClick={() => onUndo(s.id)}>되돌리기</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null)}
       </div>
     </main>
   );
